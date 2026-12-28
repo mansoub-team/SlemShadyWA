@@ -214,6 +214,20 @@ struct SyncOperations: Sendable {
             (state, explanation) = ("waiting", "Waiting for its turn.")
         case .running(let step):
             (state, explanation) = ("running", Self.words(step))
+            func progress(_ phase: String, _ done: Int, _ total: Int) {
+                fields["phase"] = .string(phase)
+                fields["completed"] = .int(done)
+                fields["total"] = .int(total)
+                if total > 0 {
+                    fields["phase_percent"] = .int(Int(min(100, max(0, Double(done) * 100 / Double(total)))))
+                }
+            }
+            switch step {
+            case .readingMessages(let done, let total): progress("messages", done, total)
+            case .savingFiles(let done, let total): progress("files", done, total)
+            case .readingPictures(let done, let total): progress("pictures", done, total)
+            default: break
+            }
         case .needsYes:
             (state, explanation) = ("needs_yes_in_app", "Waiting for the owner's yes in the AskChats app. Nothing read yet.")
         case .off:

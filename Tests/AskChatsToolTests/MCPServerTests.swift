@@ -304,6 +304,27 @@ private func toolDoneReport() -> SyncReport {
         await client.finish()
     }
 
+    @Test func closedAppStartsAndReportsPhaseProgress() async throws {
+        let home = try ToolHome()
+        try home.fill()
+        let app = ToolFakeApp(home) { command, _ in
+            try toolSyncAnswer(.running(command == .sync ? .readingMessages(done: 1, total: 4)
+                : .savingFiles(done: 0, total: 0)), running: true)
+        }
+        home.launcher.onLaunch = { try app.start() }
+        let client = ToolMCPClient(home.context)
+        let result = try await client.data("sync", ["wait_seconds": .int(0)])
+        let number = try #require(result["numbers"]?.list?.first)
+        #expect(number["phase"] == .string("messages"))
+        #expect(number["phase_percent"] == .int(25))
+        let status = try await client.data("sync_status")
+        let next = try #require(status["numbers"]?.list?.first)
+        #expect(next["phase"] == .string("files"))
+        #expect(next["phase_percent"] == nil)
+        #expect(home.launcher.count == 1)
+        await client.finish()
+    }
+
     @Test func syncWaitsThenSaysWhatHappened() async throws {
         let home = try ToolHome()
         try home.fill()

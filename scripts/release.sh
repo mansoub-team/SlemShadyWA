@@ -16,7 +16,7 @@ unset ARCHS ASKCHATS_BUNDLE_ID ASKCHATS_FEED_URL ASKCHATS_PUBLIC_KEY ASKCHATS_UP
   ASKCHATS_OUTPUT ASKCHATS_ED_KEY_FILE ASKCHATS_DOWNLOAD_PREFIX ASKCHATS_SIGNING_DIR ASKCHATS_KEYCHAIN_UNLOCKED \
   ALLOW_NO_UPDATES
 
-REPO="aelbedwehy/AskChats"
+REPO="mansoub-team/SlemShadyWA"
 VERSION="$(cat VERSION)"
 TAG="v$VERSION"
 
@@ -57,7 +57,7 @@ codesign -d -r- dist/AskChats.app 2>/dev/null | grep -qi "certificate leaf = H\"
 FILES=(
   "dist/AskChats-$VERSION.dmg" "dist/AskChats-$VERSION.dmg.sha256"
   "dist/AskChats-$VERSION.zip" "dist/AskChats-$VERSION.zip.sha256"
-  dist/appcast.xml
+  dist/appcast.xml scripts/download-askchats.sh
 )
 echo
 echo "Release $TAG of $REPO from commit $HEAD_COMMIT, not a prerelease, marked latest:"

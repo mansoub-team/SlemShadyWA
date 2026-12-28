@@ -12,7 +12,7 @@ if [[ -n "${ASKCHATS_FEED_URL:-}${ASKCHATS_PUBLIC_KEY:-}${ASKCHATS_UPDATE_TEST:-
   echo "A test feed, key or mark needs a throwaway ASKCHATS_BUNDLE_ID." >&2
   exit 1
 fi
-FEED_URL="${ASKCHATS_FEED_URL:-https://github.com/aelbedwehy/AskChats/releases/latest/download/appcast.xml}"
+FEED_URL="${ASKCHATS_FEED_URL:-https://github.com/mansoub-team/SlemShadyWA/releases/latest/download/appcast.xml}"
 PUBLIC_KEY="${ASKCHATS_PUBLIC_KEY:-$(cat scripts/update-key.pub 2>/dev/null || true)}"
 
 VERSION="${ASKCHATS_VERSION:-$(cat VERSION)}"

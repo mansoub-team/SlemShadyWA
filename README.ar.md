@@ -4,7 +4,7 @@
 
 **اسأل الـ agent بتاعك عن شاتات شغلك على الواتساب، من كل أرقامك مرة واحدة.**
 
-[English](README.md) · [تنزيل](https://github.com/aelbedwehy/AskChats/releases/latest) · ‏macOS 14 أو أحدث، Apple أو Intel
+[English](README.md) · [تنزيل](https://github.com/mansoub-team/SlemShadyWA/releases/latest) · ‏macOS 14 أو أحدث، Apple أو Intel
 
 لو شغلك على الواتساب، غالبًا عندك أكتر من رقم: مبيعات وكوتشينج وخدمة عملا. الإجابة اللي محتاجها متوزّعة عليهم كلهم، ولما رقم يتقفل شاتاته بتروح معاه.
 
@@ -55,7 +55,7 @@
 
 ## التثبيت
 
-1. نزّل ملف `.dmg` من [صفحة التنزيل](https://github.com/aelbedwehy/AskChats/releases/latest)، وافتحه، واسحب AskChats على Applications.
+1. نزّل ملف `.dmg` من [صفحة التنزيل](https://github.com/mansoub-team/SlemShadyWA/releases/latest)، وافتحه، واسحب AskChats على Applications.
 2. افتح البرنامج. الماك هيقول إنه مش قادر يتأكد منه، لأنه مش متسجل عند Apple. دوس **Done**.
 3. افتح **System Settings > Privacy & Security**، وانزل تحت، ودوس **Open Anyway**. دي مرة واحدة بس.
 

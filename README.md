@@ -2,7 +2,7 @@
 
 **Ask your AI agent about your business WhatsApp chats, from every number you have.**
 
-[العربية](README.ar.md) · [Download](https://github.com/aelbedwehy/AskChats/releases/latest) · macOS 14 or later, Apple silicon and Intel
+[العربية](README.ar.md) · [Download](https://github.com/mansoub-team/SlemShadyWA/releases/latest) · macOS 14 or later, Apple silicon and Intel
 
 A business on WhatsApp often has several numbers: sales, support, coaching. The answers you need are spread over all of them, and when a number gets blocked or replaced, its chats go with it.
 
@@ -53,7 +53,7 @@ Nobody can promise that it will not. WhatsApp [bans numbers linked to unofficial
 
 ## Install
 
-1. Download the `.dmg` from [Releases](https://github.com/aelbedwehy/AskChats/releases/latest), open it and drag AskChats to Applications.
+1. Download the `.dmg` from [Releases](https://github.com/mansoub-team/SlemShadyWA/releases/latest), open it and drag AskChats to Applications.
 2. Open the app. macOS will say it cannot check it, because the app is not registered with Apple. Click **Done**.
 3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
 

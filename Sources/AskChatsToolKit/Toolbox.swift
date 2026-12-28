@@ -96,7 +96,7 @@ enum Toolbox {
             name: "sync", title: "Sync now",
             description: "Fetch new WhatsApp messages into the archive for every number that may sync, or the ones named. "
                 + "Reads only; nothing is sent or marked as read. A number set to ask needs the owner's yes in the app. "
-                + "Waits up to about 45 seconds; if it is still running, call sync_status.",
+                + "Starts the app if closed. Use wait_seconds 0 and poll sync_status for progress. phase_percent covers only the named phase.",
             properties: ["numbers": numberList, "wait_seconds": integer("How long to wait for it to finish.", 0...SyncOperations.longestAgentWait)],
             readOnly: false,
             run: { context, _, arguments in

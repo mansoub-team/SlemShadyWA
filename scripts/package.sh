@@ -38,7 +38,7 @@ if [[ -n "${ASKCHATS_ED_KEY_FILE:-}" ]]; then
 else
   KEY=(--account askchats)
 fi
-PREFIX="${ASKCHATS_DOWNLOAD_PREFIX:-https://github.com/aelbedwehy/AskChats/releases/download/v$VERSION/}"
+PREFIX="${ASKCHATS_DOWNLOAD_PREFIX:-https://github.com/mansoub-team/SlemShadyWA/releases/download/v$VERSION/}"
 cp "$DIST/$ZIP" "$STAGE/feed/"
 .build/artifacts/sparkle/Sparkle/bin/generate_appcast "${KEY[@]}" \
   --download-url-prefix "$PREFIX" --maximum-deltas 0 -o "$STAGE/appcast.xml" "$STAGE/feed"
