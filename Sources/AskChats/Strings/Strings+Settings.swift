@@ -33,7 +33,7 @@ extension Strings {
         static let documents = "Documents"
         static let voice = "Voice messages and audio"
         static let video = "Videos"
-        static let help = "Messages are always saved. Voice and video take a lot of space."
+        static let help = "Messages are always saved. Video takes a lot of space."
     }
 
     enum Menu {

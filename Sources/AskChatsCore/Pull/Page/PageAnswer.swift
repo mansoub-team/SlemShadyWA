@@ -1,14 +1,5 @@
 import Foundation
 
-/// Why a file was not taken although WhatsApp may still have it.
-public enum PageFileError: Error, Equatable, LocalizedError {
-    case tooLarge
-
-    public var errorDescription: String? {
-        "This file is over 25 MB, so AskChats did not fetch it. Save it from WhatsApp yourself."
-    }
-}
-
 /// Turns the text `PageScript` answers with into the operation's result or the error it stands for.
 enum PageAnswer {
     static func object(from reply: String, account: AccountID) throws -> JSONObject {
@@ -26,8 +17,6 @@ enum PageAnswer {
             }
             throw SourceError.accountChanged(expected: account, found: found)
         case "missing": throw SourceError.unexpectedData("\(detail) is missing")
-        case "unavailable": throw SourceError.fileUnavailable
-        case "large": throw PageFileError.tooLarge
         default: throw SourceError.unexpectedData("the page reported \(detail)")
         }
     }

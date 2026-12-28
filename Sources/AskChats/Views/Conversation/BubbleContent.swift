@@ -4,6 +4,7 @@ import SwiftUI
 /// The body of a bubble: text, media details, or a note about what cannot be shown.
 struct BubbleContent: View {
     let message: Message
+    @Environment(\.voicePlayer) private var voicePlayer
 
     private var text: String? {
         guard let text = message.text, !text.isEmpty else { return nil }
@@ -18,7 +19,11 @@ struct BubbleContent: View {
 
     @ViewBuilder private var content: some View {
         if message.kind.isMedia {
-            AttachmentView(symbol: symbol, title: mediaTitle, detail: mediaDetail)
+            if let voicePlayer, let clip = VoiceClip(message, hasMediaFolder: voicePlayer.canPlay) {
+                VoiceMessageView(clip: clip, player: voicePlayer)
+            } else {
+                AttachmentView(symbol: symbol, title: mediaTitle, detail: mediaDetail)
+            }
             caption
         } else {
             switch message.kind {
@@ -53,7 +58,7 @@ struct BubbleContent: View {
     }
 
     private var deletedNote: String {
-        text == nil ? Strings.Chat.deletedUnseen : Strings.Chat.deletedKept
+        text ?? Strings.Chat.deletedUnseen
     }
 
     private var symbol: String {

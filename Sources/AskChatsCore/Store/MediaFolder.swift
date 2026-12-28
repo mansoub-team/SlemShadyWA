@@ -6,9 +6,18 @@ public struct MediaFolder: Sendable {
     public let root: URL
     public init(root: URL) { self.root = root }
 
+    private static let hexDigits = Array("0123456789abcdef".utf8)
+
     /// Returns the path to keep with the message.
     public func save(_ data: Data, account: AccountID, fileExtension: String?) throws -> String {
-        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: data)
+        var hex = [UInt8]()
+        hex.reserveCapacity(64)
+        for byte in digest {
+            hex.append(Self.hexDigits[Int(byte >> 4)])
+            hex.append(Self.hexDigits[Int(byte & 0x0F)])
+        }
+        let hash = String(decoding: hex, as: UTF8.self)
         let ending = Self.safeEnding(fileExtension).map { "." + $0 } ?? ""
         let path = "\(account.rawValue)/\(hash)\(ending)"
         guard try SafePaths.regularFile(path, under: root) == nil else { return path }

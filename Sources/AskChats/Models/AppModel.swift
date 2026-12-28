@@ -4,7 +4,6 @@ import Observation
 
 enum SidebarItem: Hashable, Sendable {
     case account(AccountID)
-    case place(String)
 }
 
 /// The one sheet the main window shows. What the user opened comes before what an agent asks.
@@ -12,6 +11,7 @@ enum WindowSheet: Identifiable, Equatable {
     case sync(BackupRequest)
     case delete(DeletionModel)
     case phoneImport
+    case addNumber(AddNumberModel)
     case question(AppQuestion)
 
     var id: String {
@@ -19,6 +19,7 @@ enum WindowSheet: Identifiable, Equatable {
         case .sync(let request): "sync \(request.id)"
         case .delete(let model): "delete \(model.id)"
         case .phoneImport: "import"
+        case .addNumber: "add number"
         case .question(let question): "question \(question.hashValue)"
         }
     }
@@ -41,6 +42,10 @@ final class AppModel {
     let work: WorkTracker
 
     var deletion: DeletionModel?
+    /// The Add Number sheet while it is open.
+    var addNumber: AddNumberModel?
+    /// A number is being added, so that a second press does nothing.
+    var isAdding = false
     var renaming: AccountID?
     var confirmingAutomatic: AccountID?
     /// Something to tell that is not an error.
@@ -95,31 +100,15 @@ final class AppModel {
         if let request = backup.request { return .sync(request) }
         if let deletion { return .delete(deletion) }
         if phoneImport.isPresented { return .phoneImport }
+        if let addNumber { return .addNumber(addNumber) }
         return sync.questions.first.map(WindowSheet.question)
     }
 
     var currentAccount: AccountID? {
-        switch sidebarSelection {
-        case .account(let id): id
-        case .place(let id): places.place(id)?.account
-        case nil: nil
-        }
-    }
-
-    var selectedPlace: Place? {
-        if case .place(let id) = sidebarSelection { places.place(id) } else { nil }
+        if case .account(let id) = sidebarSelection { id } else { nil }
     }
 
     func summary(_ account: AccountID) -> AccountSummary? { accounts.first { $0.id == account } }
-
-    /// Archived numbers first, then numbers only seen on this Mac.
-    var knownAccounts: [AccountID] {
-        var result = accounts.map(\.id)
-        for account in sources.compactMap(\.account) where !result.contains(account) {
-            result.append(account)
-        }
-        return result
-    }
 
     /// Where to read a number from.
     func preferredSource(for account: AccountID) -> DetectedSource? {
@@ -142,10 +131,22 @@ final class AppModel {
         // Once the number has another mode, what the agent did is no longer news.
         agentChanges.removeAll { mode($0.account) != $0.mode }
         hasLoaded = true
+        keepSelectionValid()
+        await loadChats()
+    }
+
+    /// The selection is always a number that is in the list: the first one when it is gone or was never chosen.
+    private func keepSelectionValid() {
+        if let current = currentAccount, summary(current) == nil {
+            sidebarSelection = nil
+            conversation = nil
+        }
         if sidebarSelection == nil, let first = accounts.first {
             sidebarSelection = .account(first.id)
         }
-        await loadChats()
+        if let conversation, conversation.account != currentAccount {
+            self.conversation = nil
+        }
     }
 
     /// Looks at this Mac again. A caller that arrives during a scan gets a scan made after it asked.
@@ -234,22 +235,23 @@ final class AppModel {
         guard source.canSync, let request = request(for: source) else {
             // Show what is missing instead of a confirmation that could not work.
             backup.close()
-            Task { await select(.place(source.id)) }
+            openAddNumber(setUp: places.place(source.id), then: source.account)
             return
         }
         backup.ask(request)
     }
 
-    /// The reminder asks about the number that has waited longest and can be backed up now.
+    /// The reminder asks about the number that has waited longest and can be backed up now. Only added numbers count.
     func askAboutMostOverdue() async {
         await reload()
         await rescan()
-        let ready = sources.filter { source in
-            source.canSync && source.account.flatMap { summary($0)?.mode } ?? .ask == .ask
-        }
+        let added = sources.filter { source in source.account.map { summary($0) != nil } ?? false }
+        let ready = added.filter { source in source.canSync && source.account.map { mode($0) } == .ask }
         let oldest = ready.min { lastSync(of: $0) < lastSync(of: $1) }
-        if let source = oldest ?? sources.first {
+        if let source = oldest ?? added.first {
             ask(source)
+        } else if !numbersToAdd.isEmpty || !places.needingStep.isEmpty {
+            openAddNumber()
         } else {
             errorMessage = Strings.Empty.noWhatsAppHelp
         }

@@ -17,16 +17,17 @@ struct BrowserTabs {
         return Self.unquoted(reply)
     }
 
-    /// Runs JavaScript in the page's own world, where WhatsApp's modules are. Returns at once.
-    func runInPage(_ code: String, tab: String) async throws {
-        switch browser.engine {
-        case .safari:
-            // Safari's script needs a result to return, and errors such as a missing setting must surface.
-            _ = try await evaluate(code + ";'sent'", inTab: tab)
-        case .chromium:
-            let address = "javascript:" + Self.percentEncoded(code)
-            _ = try await run(BrowserScripts.navigate(browser), BrowserScripts.navigateHandler, [tab, address])
+    /// Runs `code` in the page's own world, where WhatsApp's modules are, then waits for what `read` returns.
+    /// `nil` when there is no answer yet; ask again without `code` to go on waiting.
+    func ask(_ code: String?, thenRead read: String, tab: String) async throws -> String? {
+        let start = switch (browser.engine, code) {
+        case (_, nil): ""
+        // Safari's script needs a result to return, and errors such as a missing setting must surface.
+        case (.safari, let code?): code + ";'sent'"
+        case (.chromium, let code?): "javascript:" + Self.percentEncoded(code)
         }
+        let reply = try await run(BrowserScripts.ask(browser), BrowserScripts.askHandler, [tab, start, read])
+        return reply == BrowserScripts.noAnswer ? nil : Self.unquoted(reply)
     }
 
     /// The number signed in to the tab, or `nil` when it cannot be read.

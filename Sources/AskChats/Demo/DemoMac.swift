@@ -105,13 +105,16 @@ final class DemoMac: Sendable {
     }
 
     private static var browsers: [InstalledBrowser] {
-        func profile(_ id: String, _ name: String, _ account: AccountID? = nil) -> BrowserProfile {
-            BrowserProfile(id: id, name: name, hasWhatsApp: account != nil, account: account)
+        func profile(
+            _ id: String, _ name: String, _ account: AccountID? = nil, hasWhatsApp: Bool? = nil
+        ) -> BrowserProfile {
+            BrowserProfile(id: id, name: name, hasWhatsApp: hasWhatsApp ?? (account != nil), account: account)
         }
         return [
             InstalledBrowser(name: "Google Chrome", bundleID: "com.google.Chrome", isRunning: true, profiles: [
                 profile("Default", "Shop", DemoNumbers.shop), profile("Profile 1", "Warehouse", DemoNumbers.warehouse),
-                profile("Profile 2", "Personal"),
+                // WhatsApp Web was used here, but no number can be read from it until the owner links one again.
+                profile("Profile 2", "Personal", hasWhatsApp: true),
             ]),
             InstalledBrowser(name: "Brave", bundleID: "com.brave.Browser", isRunning: true, profiles: [
                 profile("Default", "Default", DemoNumbers.newLine),

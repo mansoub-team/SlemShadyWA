@@ -71,13 +71,21 @@ struct ChatJoin {
         if MessageMerger.richness(gone.stored.message) > MessageMerger.richness(kept.stored.message) {
             swap(&kept, &gone)
         }
-        let (removalID, isErased) = try mark([kept.removalID, gone.removalID].compactMap { $0 }, &removals)
         let joined = MessageMerger.joined(kept.stored, gone.stored)
         var merged = joined.merged
         merged.message.key.chatID = to
+        let hasFile = merged.message.media?.archivedPath != nil
+        let (removalID, isErased) = try mark([kept.removalID, gone.removalID].compactMap { $0 }, hasFile: hasFile, &removals)
 
         let ids: StatementArguments = [kept.rowID, gone.rowID]
-        try db.execute(sql: "UPDATE edit SET messageID = ? WHERE messageID = ?", arguments: ids)
+        for table in ["edit", "change"] {
+            try db.execute(sql: "UPDATE \(table) SET messageID = ? WHERE messageID = ?", arguments: ids)
+        }
+        // If the kept row has an empty OCR entry while the gone row has real OCR text, let the real text win.
+        try db.execute(sql: """
+            DELETE FROM mediaText WHERE messageID = ? AND text = ''
+                AND EXISTS (SELECT 1 FROM mediaText WHERE messageID = ? AND text <> '')
+            """, arguments: ids)
         for table in ["mediaText", "mediaAttempt"] {
             try db.execute(sql: "UPDATE OR IGNORE \(table) SET messageID = ? WHERE messageID = ?", arguments: ids)
         }
@@ -104,17 +112,31 @@ struct ChatJoin {
             try db.execute(
                 sql: "DELETE FROM reaction WHERE account = ? AND chatID IN (?, ?) AND stanzaID = ?",
                 arguments: [account, from, to, merged.message.key.stanzaID])
+            if !hasFile {
+                for table in ["messageSearch", "mediaSearch"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE rowid = ?", arguments: [kept.rowID])
+                }
+                for table in ["edit", "change", "mediaText", "mediaAttempt"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE messageID = ?", arguments: [kept.rowID])
+                }
+                try db.execute(sql: """
+                    UPDATE message SET senderID = NULL, senderName = NULL, text = NULL, hasMedia = 0, mimeType = NULL,
+                        fileName = NULL, byteCount = NULL, duration = NULL, archivedPath = NULL, quotedStanzaID = NULL,
+                        quotedText = NULL WHERE id = ?
+                    """, arguments: [kept.rowID])
+            }
         }
     }
 
-    /// The removal the joined message belongs to. When one copy was already erased, the joined one goes into a
-    /// new removal of the same age, so that the next clean-up erases its content and files the usual way.
-    private func mark(_ ids: [Int64], _ removals: inout Removals) throws -> (Int64?, isErased: Bool) {
+    /// The removal the joined message belongs to. When one copy was already erased and no file needs unlinking,
+    /// keep it in the erased removal directly so it cannot be restored.
+    private func mark(_ ids: [Int64], hasFile: Bool, _ removals: inout Removals) throws -> (Int64?, isErased: Bool) {
         removals.touched.formUnion(ids)
         let erased = try ids.first { id in
             try Row.fetchOne(db, sql: "SELECT 1 FROM removal WHERE id = ? AND erasedAt IS NOT NULL", arguments: [id]) != nil
         }
         guard let erased else { return (ids.max(), false) }
+        if !hasFile { return (erased, true) }
         if let made = removals.replacements[erased] { return (made, true) }
         try db.execute(sql: """
             INSERT INTO removal (account, chatID, before, removedAt, messages)
@@ -137,14 +159,14 @@ struct ChatJoin {
         }
     }
 
-    /// One reaction per sender and message: where both chats have one, the later sighting wins.
+    /// One reaction and one vote per sender and message: where both chats have one, the later sighting wins.
     private func moveReactions() throws {
         try db.execute(sql: """
-            INSERT INTO reaction (account, chatID, stanzaID, senderID, senderName, emoji, sentAt, seenAt)
-            SELECT account, :to, stanzaID, CASE senderID WHEN :from THEN :to ELSE senderID END,
+            INSERT INTO reaction (account, chatID, stanzaID, senderID, isVote, senderName, emoji, sentAt, seenAt)
+            SELECT account, :to, stanzaID, CASE senderID WHEN :from THEN :to ELSE senderID END, isVote,
                 senderName, emoji, sentAt, seenAt
             FROM reaction WHERE account = :account AND chatID = :from
-            ON CONFLICT (account, chatID, stanzaID, senderID) DO UPDATE SET
+            ON CONFLICT (account, chatID, stanzaID, senderID, isVote) DO UPDATE SET
                 senderName = COALESCE(excluded.senderName, senderName), emoji = excluded.emoji,
                 sentAt = excluded.sentAt, seenAt = excluded.seenAt
             WHERE excluded.seenAt > reaction.seenAt

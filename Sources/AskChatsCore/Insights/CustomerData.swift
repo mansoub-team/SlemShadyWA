@@ -67,7 +67,7 @@ enum CustomerData {
     /// Money that came in, credited to the person who sent the message.
     static func addPayments(_ records: [PaymentRecord], to customers: inout [String: Customer]) {
         for record in records where record.direction == .received {
-            let key = record.phone ?? record.chatID
+            let key = record.phone ?? record.senderID ?? record.chatID
             guard var customer = customers[key] else { continue }
             if record.countsInTotals {
                 customer.paymentCount += 1

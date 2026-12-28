@@ -1,14 +1,17 @@
 import Foundation
 
 public struct SyncSettings: Sendable, Equatable {
-    /// Which files to save. Receipts are pictures; voice and video would fill the disk.
+    /// Which files to save. Video would fill the disk.
     public var fileKinds: Set<MessageKind>
     /// Per sync, so that a first sync does not fetch years of files at once.
-    public var fileLimit: Int
+    public var pace: MediaPace
     public var freshness: FreshenLimits
 
-    public init(fileKinds: Set<MessageKind> = [.image, .document], fileLimit: Int = 300, freshness: FreshenLimits = .init()) {
-        self.fileKinds = fileKinds; self.fileLimit = fileLimit; self.freshness = freshness
+    public init(
+        fileKinds: Set<MessageKind> = [.image, .document, .voice, .audio], pace: MediaPace = .init(),
+        freshness: FreshenLimits = .init()
+    ) {
+        self.fileKinds = fileKinds; self.pace = pace; self.freshness = freshness
     }
 }
 
@@ -54,6 +57,8 @@ public struct SyncRunner: Sendable {
         report.isConfirmed = fresh.isConfirmed
         if fresh.isUpToDate { noteCaughtUp(&report) }
         await finish(&report, settings: settings, reader: reader, onStep: onStep)
+        // What was stored stays, but a sync that was stopped must not read as a finished one.
+        try Task.checkCancellation()
         report.finishedAt = .now
         return report
     }
@@ -79,17 +84,21 @@ public struct SyncRunner: Sendable {
         do {
             let files = try await MediaSync.fetchMissing(
                 account: report.account, reader: reader, store: store, folder: media, kinds: settings.fileKinds,
-                limit: settings.fileLimit, onProgress: { await onStep(.savingFiles(done: $0, total: $1)) })
+                pace: settings.pace, onProgress: { await onStep(.savingFiles(done: $0, total: $1)) })
             report.filesSaved = files.saved
-            report.filesMissing = files.unavailable + files.remaining
+            report.filesMissing = files.unavailable
+            report.filesWaiting = files.remaining
             if case .sourceNotReady(let reason) = files.stopped { report.notes.append(reason) }
         } catch {
             report.notes.append("Files were not saved: \(error.localizedDescription)")
         }
+        guard !Task.isCancelled else { return }
         do {
+            let total = try store.unreadPictureCount()
+            if total > 0 { await onStep(.readingPictures(done: 0, total: total)) }
             let progress = StepRelay(onStep)
             let read = try await PictureReader(store: store, media: media, recognizer: recognizer).readNew { done in
-                progress.send(.readingPictures(done: done))
+                progress.send(.readingPictures(done: done, total: max(done, total)))
             }
             report.picturesRead = read.read
             if read.read > 0, !read.readsArabic {
@@ -122,6 +131,7 @@ extension SyncStep {
         case .openingWhatsApp: self = .openingWhatsApp
         case .waitingForWhatsApp: self = .waitingForWhatsApp
         case .receivingMessages: self = .receivingMessages
+        case .checkingForMore: self = .checkingForMore
         case .upToDate, .gaveUp: return nil
         }
     }

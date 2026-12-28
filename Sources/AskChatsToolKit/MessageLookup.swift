@@ -1,19 +1,18 @@
 import AskChatsCore
 import Foundation
 
-/// One archived message by its ID, with the words of its picture.
+/// One archived message by its ID.
 enum MessageLookup {
-    /// Asks for the first message after the one before it: the archive's public way to reach a single row.
-    /// `nil` for a removed or missing message, and for status and channel posts.
-    static func find(_ store: ArchiveStore, _ id: Int64) throws -> (chat: NewMessageChat, message: NewMessage)? {
-        guard id > 0 else { return nil }
-        let page = try NewMessages.since(store, "m1:\(id - 1)", limit: 1)
-        guard let chat = page.chats.first, let message = chat.messages.first, message.rowID == id else { return nil }
-        return (chat, message)
+    static func find(_ store: ArchiveStore, _ arguments: Arguments) throws -> SearchHit {
+        guard let id = try arguments.integer("message_id") else { throw ToolError.usage("message_id is needed.") }
+        guard let hit = try store.message(rowID: id) else {
+            throw ToolError.notFound("No message has this ID. Use the id of a message in another answer.")
+        }
+        return hit
     }
 
-    static func pictureWords(_ store: ArchiveStore, _ archived: ArchivedMessage) throws -> String? {
-        guard archived.message.kind == .image, archived.message.media?.archivedPath != nil else { return nil }
-        return try find(store, archived.rowID)?.message.pictureText
+    /// Only the media folder is read: the path is checked part by part and links are refused.
+    static func file(_ hit: SearchHit, _ context: ToolContext) -> URL? {
+        hit.message.message.media?.archivedPath.flatMap { MediaFolder(root: context.folders.media).url(for: $0) }
     }
 }

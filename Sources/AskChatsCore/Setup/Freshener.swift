@@ -2,8 +2,11 @@ import Foundation
 
 public enum FreshenStep: Sendable, Equatable {
     case openingWhatsApp
+    /// Not connected yet, or still loading.
     case waitingForWhatsApp
     case receivingMessages
+    /// Connected, and nothing is arriving. It has to stay that way for a few seconds.
+    case checkingForMore
     case upToDate(newest: Date?)
     case gaveUp(newest: Date?)
 }
@@ -21,16 +24,19 @@ public struct FreshenLimits: Sendable, Equatable {
     public var connection: Duration
     /// How long a tab without a number may take to load before the wanted profile is opened beside it.
     public var tabLoading: Duration
+    /// How long a page may leave open whether it is connected. A loading page soon knows; one that never does
+    /// is read all the same, and the result says so.
+    public var unconfirmed: Duration
     public var poll: Duration
 
     public init(
-        total: Duration = .seconds(180), quiet: Duration = .seconds(10), afterOpening: Duration = .seconds(20),
+        total: Duration = .seconds(180), quiet: Duration = .seconds(5), afterOpening: Duration = .seconds(12),
         grace: Duration = .seconds(45), connection: Duration = .seconds(75), tabLoading: Duration = .seconds(10),
-        poll: Duration = .seconds(2)
+        unconfirmed: Duration = .seconds(30), poll: Duration = .seconds(1)
     ) {
         self.total = total; self.quiet = quiet; self.afterOpening = afterOpening
         self.grace = grace; self.connection = connection
-        self.tabLoading = tabLoading; self.poll = poll
+        self.tabLoading = tabLoading; self.unconfirmed = unconfirmed; self.poll = poll
     }
 }
 
@@ -97,7 +103,7 @@ public struct Freshener: Sendable {
                 if source.kind == .whatsAppMacApp, !state.isConnected, run.openedAt == nil {
                     try await open(source, &run, onStep)
                 }
-                let step = run.take(state, at: now())
+                let step = run.take(state, at: now(), isPage: source.kind != .whatsAppMacApp, limits)
                 if run.isCaughtUp(at: now(), limits) {
                     await onStep(.upToDate(newest: run.newest))
                     return run.freshness(isUpToDate: true)
@@ -215,6 +221,8 @@ private struct Run {
     /// When a tab without a number kept the opener from opening anything.
     var unreadableTabSince: Date?
     var connectingSince: Date?
+    /// Since when a page has answered without knowing whether it is connected.
+    var unconfirmedSince: Date?
     var isConfirmed = true
     var failure: (any Error)?
     var answered = false
@@ -222,19 +230,22 @@ private struct Run {
 
     init(started: Date) { self.started = started }
 
-    mutating func take(_ state: SyncState, at date: Date) -> FreshenStep {
+    mutating func take(_ state: SyncState, at date: Date, isPage: Bool, _ limits: FreshenLimits) -> FreshenStep {
         if state.newestMessageAt != newest { quietSince = nil }
         newest = state.newestMessageAt
         answered = true
         isConfirmed = state.isConfirmed
         unreadableSince = nil
         connectingSince = nil
-        if state.isConnected, !state.isSyncing {
-            quietSince = quietSince ?? date
-        } else {
+        unconfirmedSince = state.isConfirmed ? nil : unconfirmedSince ?? date
+        // The Mac app never knows for sure, so only a page is given time to find out.
+        let isLoading = isPage && unconfirmedSince.map { Freshener.since($0, date) < limits.unconfirmed } ?? false
+        guard state.isConnected, !state.isSyncing, !isLoading else {
             quietSince = nil
+            return state.isConnected && state.isSyncing ? .receivingMessages : .waitingForWhatsApp
         }
-        return state.isConnected && state.isSyncing ? .receivingMessages : .waitingForWhatsApp
+        quietSince = quietSince ?? date
+        return .checkingForMore
     }
 
     func isCaughtUp(at date: Date, _ limits: FreshenLimits) -> Bool {

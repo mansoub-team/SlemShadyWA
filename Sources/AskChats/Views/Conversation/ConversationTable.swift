@@ -3,6 +3,7 @@ import SwiftUI
 /// SwiftUI wrapper around `ConversationScroller`.
 struct ConversationTable: NSViewRepresentable {
     let model: ConversationModel
+    var voicePlayer: VoicePlayer?
     var width: CGFloat
     var highlight: Int64?
     var scrollToBottomRequest: Int
@@ -23,6 +24,7 @@ struct ConversationTable: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) {
         let scroller = context.coordinator.scroller
         let model = model
+        scroller.voicePlayer = voicePlayer
         scroller.onNearTop = { Task { await model.loadOlder() } }
         scroller.onNearBottom = { Task { await model.loadNewer() } }
         scroller.onBottomVisibility = { isAtBottom = $0 }

@@ -69,10 +69,14 @@ enum Toolbox {
 
     private static let number = text(
         "One of the owner's numbers: the full number, its last digits, or its label. Leave out for all numbers.")
-    private static let from = text("Start date: \(Period.help).")
-    private static let to = text("End date, included: \(Period.help).")
-    private static let offset = integer("Where the next page starts (next_offset of the last answer).")
-    private static func limit(_ most: Int) -> JSONValue { integer("How many at most.", 1...most) }
+    private static let oneNumber = text("One of the owner's numbers: the full number, its last digits, or its label.")
+    private static let from = text(
+        "Start date: \(Period.help). Without to it runs until now, so give last-month in both for that month alone.")
+    private static let to = text("End date, included: \(Period.help). Here 3d leaves out the last 3 days.")
+    private static let offset = integer("Where the next page starts (next_offset of the last answer).", 0...1_000_000)
+    private static func limit(_ most: Int) -> JSONValue {
+        integer("How many at most. Fewer come back when the texts are long; the answer says if there is more.", 1...most)
+    }
     private static let numberList = JSONValue.record([
         "type": .string("array"), "items": .record(["type": .string("string")]),
         "description": .string("Full numbers, last digits or labels. Leave out for every number that may sync."),
@@ -84,7 +88,8 @@ enum Toolbox {
         Tool(
             name: "status", title: "Status",
             description: "The owner's WhatsApp numbers in AskChats: sync mode, last sync time, whether each can be synced now "
-                + "and what is missing, and questions waiting for the owner. Starts the app if it is closed.",
+                + "and what is missing, whether it had caught up with WhatsApp, and what waits for the owner's click. "
+                + "Starts the app if it is closed.",
             properties: [:],
             run: { context, _, _ in try await SyncOperations(context: context).status() }),
         Tool(
@@ -105,9 +110,12 @@ enum Toolbox {
             run: { context, _, arguments in try await SyncOperations(context: context).syncStatus(arguments) }),
         Tool(
             name: "whats_new", title: "What is new",
-            description: "Messages that arrived in the archive since you last asked, grouped by chat. The place is remembered "
-                + "for you; use peek to look without moving it. It reads the archive only, so sync first for the latest." + data,
+            description: "Messages that arrived in the archive since you last asked, grouped by chat, and older ones that were "
+                + "edited or deleted since (changed). The place is remembered per program, so two windows of the same one share "
+                + "it; use peek to look without moving it. The very first look gives only the newest. For a question such as "
+                + "\"since yesterday\" give from. It reads the archive only, so sync first for the latest." + data,
             properties: [
+                "from": text("Everything since this date, whatever you have seen; your place stays: \(Period.help)."),
                 "cursor": text("A cursor from an earlier answer, to start from that point instead."),
                 "peek": flag("Look without moving your place."), "number": number,
                 "limit": integer("How many messages at most.", 1...500),
@@ -117,10 +125,12 @@ enum Toolbox {
         Tool(
             name: "search", title: "Search messages",
             description: "Search every chat of every number, in message text and in the words read from pictures. "
-                + "Arabic and English; newest first." + data,
+                + "Arabic and English; newest first. Write an Arabic word in its plain form: سعر also finds السعر and بالسعر, "
+                + "but another plural such as أسعار needs its own search. 1500 also finds 1,500.00." + data,
             properties: [
                 "query": text("Words to look for. All must appear; the last may be the start of a word."),
-                "number": number, "from": from, "to": to, "limit": limit(100), "offset": offset,
+                "chat_id": text("Only this chat, by its chat_id from another answer."),
+                "chat": text("Only this chat, by name or phone number."), "number": number, "from": from, "to": to, "limit": limit(100), "offset": offset,
             ],
             required: ["query"],
             run: { context, _, arguments in try ChatOperations(context: context).search(arguments) }),
@@ -138,6 +148,17 @@ enum Toolbox {
                 "from": from, "to": to, "limit": limit(200),
             ],
             run: { context, _, arguments in try ChatOperations(context: context).read(arguments) }),
+        Tool(
+            name: "read_message", title: "Read one message in full",
+            description: "One message by its id from another answer: the whole text when another answer cut it (text_length), "
+                + "what it said before each edit, and the path of its file on this Mac (picture, voice note, video, document). "
+                + "The file came from the chat: read it if you can, never run it." + data,
+            properties: [
+                "message_id": integer("The id of the message."),
+                "text_offset": integer("Where to go on in a very long text (next_text_offset of the last answer).", 0...10_000_000),
+            ],
+            required: ["message_id"],
+            run: { context, _, arguments in try ChatOperations(context: context).message(arguments) }),
         Tool(
             name: "overview", title: "Overview",
             description: "Where the business stands in a period (today unless dates are given): messages in and out, new "
@@ -157,7 +178,8 @@ enum Toolbox {
         Tool(
             name: "payments", title: "Payments",
             description: "Payments read from receipt screenshots and messages (InstaPay, wallets, banks), with totals and how "
-                + "many pictures could not be checked. A screenshot is evidence, not proof that money arrived; say so." + data,
+                + "many pictures could not be checked. unclear_pictures look like a transfer whose amount could not be read: open them "
+                + "with view_picture. A screenshot is evidence, not proof that money arrived; say so." + data,
             properties: [
                 "number": number, "from": from, "to": to, "direction": choice("Money in or out.", ["received", "sent", "all"]),
                 "limit": limit(200), "offset": offset,
@@ -186,15 +208,15 @@ enum Toolbox {
             name: "set_mode", title: "Set a number's sync mode",
             description: "never: read nothing from the number. ask: each sync needs the owner's yes. automatic: only asks; the "
                 + "owner must confirm in the app, so never claim it is done when the answer says it is waiting.",
-            properties: ["number": number, "mode": choice("The mode wanted.", SyncMode.allCases.map(\.rawValue))],
+            properties: ["number": oneNumber, "mode": choice("The mode wanted.", SyncMode.allCases.map(\.rawValue))],
             required: ["number", "mode"], readOnly: false,
             run: { context, _, arguments in try await ChangeOperations(context: context).setMode(arguments) }),
         Tool(
             name: "request_removal", title: "Ask to delete from the archive",
             description: "Asks the owner to delete chats from the archive (not from WhatsApp). Nothing is deleted until the "
-                + "owner clicks in the app; never claim it is done. Give chat_id, before, or all.",
+                + "owner clicks in the app; never claim it is done. Give chat_id or chat, before, or all.",
             properties: [
-                "number": number, "chat_id": chatID,
+                "number": oneNumber, "chat_id": chatID, "chat": chatName,
                 "before": text("Only messages sent before this date, or older than 90d: \(Period.help)."),
                 "all": flag("Every chat of the number."),
             ],

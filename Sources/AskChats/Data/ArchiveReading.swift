@@ -16,4 +16,8 @@ protocol ArchiveReading: Sendable {
     func search(_ query: String, account: AccountID?, limit: Int) throws -> [SearchHit]
 }
 
-extension ArchiveStore: ArchiveReading {}
+extension ArchiveStore: ArchiveReading {
+    func search(_ query: String, account: AccountID?, limit: Int) throws -> [SearchHit] {
+        try search(query, account: account, chatID: nil, limit: limit)
+    }
+}

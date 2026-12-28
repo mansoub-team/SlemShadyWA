@@ -62,7 +62,7 @@ private let shop = DemoNumbers.shop
     }
 
     @Test func theNewScreensCanBeNamedOnTheCommandLine() {
-        for name in ["firstrun", "browsers", "chromesetup", "firefoxsetup", "syncing", "question-remove",
+        for name in ["firstrun", "addnumber", "chromesetup", "firefoxsetup", "syncing", "question-remove",
                      "question-automatic", "import", "agents", "deletions"] {
             #expect(LaunchOptions(arguments: ["--demo", "--screen", name]).screen.rawValue == name)
         }
@@ -71,9 +71,9 @@ private let shop = DemoNumbers.shop
 }
 
 @Suite struct FileChoiceTests {
-    @Test func picturesAndDocumentsAreSavedUntilTheUserChoosesOtherwise() {
+    @Test func everythingButVideoIsSavedUntilTheUserChoosesOtherwise() {
         let preferences = Preferences.memory()
-        #expect(preferences.syncSettings.fileKinds == [.image, .document])
+        #expect(preferences.syncSettings.fileKinds == [.image, .document, .voice, .audio])
         preferences.setFileChoices([.voice])
         #expect(preferences.syncSettings.fileKinds == [.voice, .audio])
         preferences.setFileChoices([])

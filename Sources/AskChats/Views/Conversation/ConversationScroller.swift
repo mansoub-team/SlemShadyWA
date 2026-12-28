@@ -21,6 +21,8 @@ final class ConversationScroller: NSObject, NSTableViewDataSource, NSTableViewDe
     var onNearTop: () -> Void = {}
     var onNearBottom: () -> Void = {}
     var onBottomVisibility: (Bool) -> Void = { _ in }
+    /// Handed to every row, which cannot reach the SwiftUI environment around the table.
+    var voicePlayer: VoicePlayer?
 
     private(set) var rows: [TimelineRow] = []
     private var style = RowStyle(bubbleWidth: 0, highlight: nil, layoutDirection: .leftToRight, now: .now)
@@ -216,6 +218,7 @@ final class ConversationScroller: NSObject, NSTableViewDataSource, NSTableViewDe
         AnyView(
             TimelineRowView(row: row, style: style)
                 .environment(\.layoutDirection, style.layoutDirection)
+                .environment(\.voicePlayer, voicePlayer)
         )
     }
 }

@@ -26,6 +26,7 @@ struct SyncOperations: Sendable {
         // Only the archive can count when the app is not there to say.
         var counted: [AccountSummary] = []
         if app == nil, context.hasArchive { counted = try context.openStore().accounts() }
+        func caughtUp(_ account: AccountID) -> Date? { book.entries.first { $0.account == account }?.caughtUpAt }
         var data: Fields = [
             "app": .string(app == nil ? "not_reachable" : "running"),
             "archive_exists": .bool(context.hasArchive),
@@ -35,6 +36,8 @@ struct SyncOperations: Sendable {
                     "number": .string(number.account.rawValue), "label": .text(number.label), "mode": .string(number.mode.rawValue),
                     "chats": .int(archived?.chatCount ?? number.chats), "messages": .int(archived?.messageCount ?? number.messages),
                     "last_sync_at": number.lastSyncAt.map { .string(context.stamp($0)) } ?? .string("never"),
+                    "caught_up_at": caughtUp(number.account).map { .string(context.stamp($0)) } ?? .string("unknown"),
+                    "up_to_date_then": number.lastSyncAt.map { last in .bool(caughtUp(number.account).map { $0 >= last } ?? false) },
                     "sources": app == nil ? nil : .array(number.sources.map(source)),
                 ])
             }),
@@ -43,11 +46,20 @@ struct SyncOperations: Sendable {
         if let app {
             data["app_version"] = .string(app.version)
             data["open_questions"] = .int(app.openQuestions)
+            if let waiting = app.waiting, !waiting.isEmpty { data["waiting_for_owner"] = .array(waiting.map { question($0, book) }) }
+            data["numbers_not_added"] = app.numbersToAdd.map { .int($0) }
             data["unreadable_sources"] = .array(app.unknownSources.map(source))
         }
         var summary = numbers.isEmpty
-            ? "No WhatsApp number yet. Open AskChats and connect one."
+            ? "No WhatsApp number yet. The owner adds one in AskChats with Add Number."
             : "\(numbers.count) number\(numbers.count == 1 ? "" : "s")."
+        if !numbers.isEmpty, let more = app?.numbersToAdd, more > 0 {
+            summary += " \(more) more on this Mac, which the owner can add in AskChats."
+        }
+        let behind = numbers.filter { number in number.lastSyncAt.map { last in caughtUp(number.account).map { $0 < last } ?? true } ?? false }
+        if !behind.isEmpty {
+            summary += " \(behind.count) had not caught up with WhatsApp at the last sync, so newer messages may be missing."
+        }
         if let open = app?.openQuestions, open > 0 { summary += " \(open) question(s) wait for the owner's click in AskChats." }
         if let problem { summary += " \(problem)" }
         return Reply(data: data, summary: summary, lines: Self.statusLines(data))
@@ -57,19 +69,35 @@ struct SyncOperations: Sendable {
         .record(["name": .string(source.name), "ready": .bool(source.isReady), "needs": .text(source.needs)])
     }
 
+    private func question(_ question: WaitingQuestion, _ book: NumberBook) -> JSONValue {
+        .record([
+            "number": .string(question.account.rawValue), "label": .text(book.label(question.account)),
+            "asks": .string(question.kind.rawValue), "messages": question.messages.map { .int($0) },
+        ])
+    }
+
+    private static func line(_ source: JSONValue) -> String {
+        let state = source["ready"]?.flag == true ? "ready" : Terminal.field(source, "needs") ?? "not ready"
+        return "    \(Terminal.field(source, "name") ?? "source"): \(state)"
+    }
+
     private static func statusLines(_ data: Fields) -> [String] {
-        (data["numbers"]?.list ?? []).flatMap { number in
+        let waiting = (data["waiting_for_owner"]?.list ?? []).map { question in
+            Terminal.join([
+                "Waiting for a click in AskChats:", Terminal.field(question, "asks"), Terminal.field(question, "label"),
+                Terminal.field(question, "number"), Terminal.field(question, "messages").map { "\($0) messages" },
+            ])
+        }
+        let unreadable = (data["unreadable_sources"]?.list ?? []).map(line)
+        return waiting + (data["numbers"]?.list ?? []).flatMap { number in
             let head = Terminal.join([
                 Terminal.field(number, "number"), Terminal.field(number, "label"),
                 "mode \(Terminal.field(number, "mode") ?? "ask")", "\(Terminal.field(number, "messages") ?? "0") messages",
                 "last sync \(Terminal.time(number, "last_sync_at") ?? "never")",
+                number["up_to_date_then"]?.flag == false ? "(not caught up)" : nil,
             ])
-            let sources = (number["sources"]?.list ?? []).map { source in
-                let state = source["ready"]?.flag == true ? "ready" : Terminal.field(source, "needs") ?? "not ready"
-                return "    \(Terminal.field(source, "name") ?? "source"): \(state)"
-            }
-            return [head] + sources
-        }
+            return [head] + (number["sources"]?.list ?? []).map(line)
+        } + (unreadable.isEmpty ? [] : ["Found, but the number cannot be read:"] + unreadable)
     }
 
     // MARK: Sync
@@ -161,7 +189,11 @@ struct SyncOperations: Sendable {
         if busy > 0 { parts.append("Still syncing \(busy) number(s). Call sync_status again in a while; the archive is not final yet.") }
         if needsYes { parts.append("The owner must say yes in the AskChats app before that number is read. Nothing was read from it.") }
         if failed { parts.append("At least one sync failed; the reason and the next step are given.") }
-        if parts.isEmpty { parts.append("Sync finished.") }
+        let off = answer.numbers.filter { $0.state == .off }.count
+        if off > 0 { parts.append("\(off) number(s) are set to never and were not read.") }
+        if answer.numbers.contains(where: { if case .done = $0.state { true } else { false } }), busy == 0, !needsYes, !failed {
+            parts.insert("Sync finished.", at: 0)
+        }
         return Reply(
             data: ["running": .bool(busy > 0), "numbers": .array(numbers)], summary: parts.joined(separator: " "),
             lines: numbers.map { number in
@@ -202,7 +234,12 @@ struct SyncOperations: Sendable {
                 words += ". AskChats cannot tell whether the WhatsApp app was connected, so this is only up to its "
                     + "newest message and newer messages may be missing."
             }
-            if report.filesMissing > 0 { words += " \(report.filesMissing) file(s) could not be saved." }
+            if report.filesMissing > 0 {
+                words += " \(report.filesMissing) file(s) could not be saved: WhatsApp no longer has them, or they are too large."
+            }
+            if report.filesWaiting > 0 {
+                words += " \(report.filesWaiting) older file(s) are not saved yet; each sync saves some more."
+            }
             explanation = words
             fields["source"] = .string(report.source)
             fields["finished_at"] = .string(context.stamp(report.finishedAt))
@@ -213,6 +250,7 @@ struct SyncOperations: Sendable {
             fields["kept_after_deletion"] = .int(report.messages.keptAfterDeletion)
             fields["files_saved"] = .int(report.filesSaved)
             fields["files_missing"] = .int(report.filesMissing)
+            fields["files_waiting"] = .int(report.filesWaiting)
             fields["pictures_read"] = .int(report.picturesRead)
             if !report.notes.isEmpty { fields["notes"] = .array(report.notes.map { .string($0) }) }
         }
@@ -227,9 +265,12 @@ struct SyncOperations: Sendable {
         case .openingWhatsApp: "Opening WhatsApp to get the latest messages."
         case .waitingForWhatsApp: "Waiting for WhatsApp to connect."
         case .receivingMessages: "WhatsApp is receiving messages from the phone."
+        case .checkingForMore: "Checking that nothing new is still arriving."
         case .readingMessages(let done, let total): "Reading messages: \(done) of \(total)."
-        case .savingFiles(let done, let total): "Saving files: \(done) of \(total)."
-        case .readingPictures(let done): "Reading the words in pictures: \(done) so far."
+        case .savingFiles(let done, let total):
+            "The messages are stored and can be read now. Saving files: \(done) of \(total)."
+        case .readingPictures(let done, let total):
+            "Finished with WhatsApp. Reading the words in pictures: \(done) of \(total)."
         }
     }
 }

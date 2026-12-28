@@ -21,10 +21,8 @@ enum Strings {
 
     enum Sidebar {
         static let numbers = "Numbers"
-        static let thisMac = "On this Mac"
         static let looking = "Looking…"
-        static let noneFound = "No browser or app found"
-        static let noNumbers = "No number found yet"
+        static let noNumbers = "No numbers yet"
         static let unknownNumber = "Number not known yet"
         static let rename = "Rename…"
         static let renameTitle = "Name this number"
@@ -42,7 +40,7 @@ enum Strings {
 
     enum Empty {
         static let archiveTitle = "Nothing archived yet"
-        static let archiveHelp = "Pick a WhatsApp under On this Mac and sync it. Its chats will show here."
+        static let archiveHelp = "Add a number and sync it. Its chats will show here."
         static let noWhatsAppTitle = "No WhatsApp found"
         static let noWhatsAppHelp = "Sign in at web.whatsapp.com in your browser, or in the WhatsApp Mac app, then press Refresh."
         static let chooseChatTitle = "Choose a chat"
@@ -50,8 +48,6 @@ enum Strings {
         static let numberNotArchivedTitle = "Not synced yet"
         static let numberNotArchivedHelp = "Press Sync Now to read its chats here."
         static let numberNeedsSetupHelp = "Finish the one step it needs, then sync to read its chats here."
-        static let placeTitle = "No number here yet"
-        static let placeHelp = "Once a number is linked here, its chats show in this column."
         static let noResultsTitle = "No results"
         static func noResultsHelp(_ query: String) -> String { "Nothing matches “\(query)”." }
     }

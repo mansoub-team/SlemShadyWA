@@ -109,17 +109,34 @@ public struct Message: Hashable, Codable, Sendable, Identifiable {
     }
 }
 
+/// An emoji somebody put on a message, or their vote in a poll.
 public struct Reaction: Hashable, Codable, Sendable {
     public var message: MessageKey
     public var senderID: String
+    /// `nil` for the number's own.
     public var senderName: String?
-    /// Empty means the reaction was removed.
+    /// Empty means the reaction was removed. For a vote: a tick and the options chosen.
     public var emoji: String
     public var sentAt: Date?
+    public var isVote: Bool
 
-    public init(message: MessageKey, senderID: String, senderName: String? = nil, emoji: String, sentAt: Date? = nil) {
+    public init(
+        message: MessageKey, senderID: String, senderName: String? = nil, emoji: String, sentAt: Date? = nil,
+        isVote: Bool = false
+    ) {
         self.message = message; self.senderID = senderID; self.senderName = senderName
-        self.emoji = emoji; self.sentAt = sentAt
+        self.emoji = emoji; self.sentAt = sentAt; self.isVote = isVote
+    }
+
+    /// Exports from before votes were kept do not have `isVote`.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        message = try values.decode(MessageKey.self, forKey: .message)
+        senderID = try values.decode(String.self, forKey: .senderID)
+        senderName = try values.decodeIfPresent(String.self, forKey: .senderName)
+        emoji = try values.decode(String.self, forKey: .emoji)
+        sentAt = try values.decodeIfPresent(Date.self, forKey: .sentAt)
+        isVote = try values.decodeIfPresent(Bool.self, forKey: .isVote) ?? false
     }
 }
 

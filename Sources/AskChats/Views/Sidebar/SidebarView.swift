@@ -1,9 +1,9 @@
 import AskChatsCore
 import SwiftUI
 
+/// The owner's numbers, and one quiet button to add another. Browsers and apps are not shown here.
 struct SidebarView: View {
     let model: AppModel
-    @State private var collapsed: Set<String> = []
 
     var body: some View {
         // Read here, not inside the binding, so the list redraws when the selection changes elsewhere.
@@ -12,7 +12,7 @@ struct SidebarView: View {
         return List(selection: selection) {
             Section(Strings.Sidebar.numbers) {
                 if model.numbers.isEmpty {
-                    hint(Strings.Sidebar.noNumbers)
+                    Text(Strings.Sidebar.noNumbers).font(.callout).foregroundStyle(.secondary).selectionDisabled()
                 }
                 ForEach(model.numbers, id: \.self) { account in
                     NumberRow(model: model, account: account)
@@ -20,88 +20,26 @@ struct SidebarView: View {
                         .contextMenu { NumberMenu(model: model, account: account) }
                 }
             }
-            Section(Strings.Sidebar.thisMac) {
-                if model.places.groups.isEmpty {
-                    hint(model.hasScanned ? Strings.Sidebar.noneFound : Strings.Sidebar.looking)
-                }
-                ForEach(model.places.groups) { group in
-                    groupRows(group)
-                }
-            }
         }
-        .safeAreaInset(edge: .bottom) {
-            if model.environment.isDemo {
-                DemoBadge().padding(Theme.Spacing.s).frame(maxWidth: .infinity).background(.bar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: Theme.Spacing.s) {
+                addButton
+                if model.environment.isDemo { DemoBadge() }
             }
+            .padding(Theme.Spacing.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// An app with one profile is one row; more profiles fold under its name.
-    @ViewBuilder private func groupRows(_ group: PlaceGroup) -> some View {
-        if group.places.count == 1, let place = group.places.first {
-            PlaceRow(model: model, place: place, title: group.title).tag(SidebarItem.place(place.id))
-        } else {
-            DisclosureGroup(isExpanded: isExpanded(group.id)) {
-                ForEach(group.places) { place in
-                    PlaceRow(model: model, place: place, title: place.title).tag(SidebarItem.place(place.id))
-                }
-            } label: {
-                Label(group.title, systemImage: symbol(group))
-                    .selectionDisabled()
-            }
+    private var addButton: some View {
+        Button {
+            model.openAddNumber()
+        } label: {
+            Label(Strings.AddNumber.button, systemImage: "plus")
         }
-    }
-
-    private func symbol(_ group: PlaceGroup) -> String {
-        group.places.first?.kind == .whatsAppMacApp ? "macwindow" : "globe"
-    }
-
-    private func isExpanded(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { !collapsed.contains(id) },
-            set: { open in
-                if open { collapsed.remove(id) } else { collapsed.insert(id) }
-            })
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text).font(.callout).foregroundStyle(.secondary).selectionDisabled()
-    }
-}
-
-/// A profile or app. One without WhatsApp stays quiet.
-struct PlaceRow: View {
-    let model: AppModel
-    let place: Place
-    let title: String
-
-    var body: some View {
-        let needsStep = place.hasWhatsApp && model.places.nextStep(for: place).isSetup
-        HStack(spacing: Theme.Spacing.xs) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
-                Text(title).lineLimit(1)
-                Text(subtitle)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .opacity(place.hasWhatsApp ? 1 : 0.6)
-            Spacer(minLength: 0)
-            if needsStep {
-                Image(systemName: "wrench.and.screwdriver")
-                    .font(.caption)
-                    .foregroundStyle(Theme.Colors.deletedMark)
-                    .help(Strings.Setup.needsStep)
-                    .accessibilityLabel(Strings.Setup.needsStep)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var subtitle: String {
-        if let account = place.account { return PhoneFormat.isolated(account) }
-        return place.hasWhatsApp ? Strings.Setup.noNumberYet : Strings.Setup.noWhatsAppHere
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Theme.Spacing.xs)
     }
 }
 

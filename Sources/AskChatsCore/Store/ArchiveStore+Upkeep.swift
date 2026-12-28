@@ -18,6 +18,19 @@ extension ArchiveStore {
         }
     }
 
+    func mappingVersion(of account: AccountID) throws -> Int {
+        try database.read {
+            try Int.fetchOne($0, sql: "SELECT mappingVersion FROM account WHERE id = ?", arguments: [account.rawValue]) ?? 0
+        }
+    }
+
+    func setMappingVersion(_ version: Int, of account: AccountID) throws {
+        try database.write {
+            try $0.execute(
+                sql: "UPDATE account SET mappingVersion = ? WHERE id = ?", arguments: [version, account.rawValue])
+        }
+    }
+
     public func setCaughtUp(_ account: AccountID, at date: Date) throws {
         try database.write { db in
             try db.execute(
@@ -57,6 +70,8 @@ extension ArchiveStore {
     public func mediaFailed(_ id: Int64, reason: String, at date: Date = .now) throws {
         try database.write { try MediaQueries.failed($0, id: id, reason: reason, at: date) }
     }
+
+    public func unreadPictureCount() throws -> Int { try database.read(MediaQueries.unreadCount) }
 
     public func picturesToRead(limit: Int) throws -> [PictureToRead] { try database.read { try MediaQueries.unread($0, limit: limit) } }
 

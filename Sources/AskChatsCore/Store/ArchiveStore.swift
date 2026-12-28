@@ -142,9 +142,25 @@ public final class ArchiveStore: Sendable {
         return try database.read { db in try page.around(db, hit, limit: limit) }
     }
 
-    /// `account == nil` searches every number.
-    public func search(_ query: String, account: AccountID?, limit: Int) throws -> [SearchHit] {
-        try database.read { db in try SearchQueries.run(db, query: query, account: account, limit: limit) }
+    /// `account == nil` searches every number. Dates include `from` and end before `to`.
+    public func search(
+        _ query: String, account: AccountID?, chatID: String? = nil, from: Date? = nil, to: Date? = nil, limit: Int
+    ) throws -> [SearchHit] {
+        try database.read { db in
+            try SearchQueries.run(db, query: query, account: account, chatID: chatID, from: from, to: to, limit: limit)
+        }
+    }
+
+    /// One message by its row, with its chat.
+    public func message(rowID: Int64) throws -> SearchHit? {
+        try database.read { db in try SearchQueries.message(db, rowID: rowID) }
+    }
+
+    /// The words read from a message's picture.
+    public func pictureText(rowID: Int64) throws -> String? {
+        try database.read { db in
+            try String.fetchOne(db, sql: "SELECT text FROM mediaText WHERE messageID = ?", arguments: [rowID])
+        }.nonEmpty
     }
 
     /// Earlier texts of an edited message, oldest first.

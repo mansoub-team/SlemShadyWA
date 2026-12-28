@@ -18,8 +18,9 @@ const askchatsProtocol = (() => {
     messageIDs: { after: cursor, count },
     messages: { ids: v => Array.isArray(v) && v.length <= 2000 && v.every(text) },
     reactions: {},
+    votes: {},
     state: {},
-    file: { messageID: text }
+    files: { messageIDs: v => Array.isArray(v) && v.length <= 50 && v.every(text) }
   };
 
   const call = params => {

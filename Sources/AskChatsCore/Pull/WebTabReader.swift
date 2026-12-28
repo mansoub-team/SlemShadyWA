@@ -59,9 +59,20 @@ public actor WebTabReader: SourceReader {
         return try await forgettingALostPage { try await page.syncState() }
     }
 
+    /// What crosses from a page is held in memory several times over.
+    public nonisolated var largestFile: Int { 25 * 1024 * 1024 }
+
+    /// 1: events in words, and who deleted a message.
+    public nonisolated var mappingVersion: Int { 1 }
+
     public func file(for request: MediaRequest) async throws -> MediaFile {
+        guard let outcome = try await files(for: [request]).first else { throw SourceError.fileUnavailable }
+        return try outcome.get()
+    }
+
+    public func files(for requests: [MediaRequest]) async throws -> [FileOutcome] {
         let page = try await expectedPage()
-        return try await forgettingALostPage { try await page.file(for: request) }
+        return try await forgettingALostPage { try await page.files(for: requests) }
     }
 
     /// Another number's page would answer as if this number's files were gone, so it is refused.

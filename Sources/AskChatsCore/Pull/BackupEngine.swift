@@ -53,7 +53,10 @@ public struct BackupEngine: Sendable {
         let run = try store.beginRun(account: live, sourceID: sourceID, at: now)
         let sink = StoreSink(store: store, account: live, mergedAt: now, onProgress: onProgress)
         do {
-            try await reader.pull(options: PullOptions(recheckSince: now.addingTimeInterval(-Self.recheckWindow)), into: sink)
+            let isBetterReader = try store.mappingVersion(of: live) < reader.mappingVersion
+            let since = isBetterReader ? Date.distantPast : now.addingTimeInterval(-Self.recheckWindow)
+            try await reader.pull(options: PullOptions(recheckSince: since), into: sink)
+            if isBetterReader { try store.setMappingVersion(reader.mappingVersion, of: live) }
             let result = await sink.result
             try store.finishRun(run, result: result, error: nil, at: .now)
             return result

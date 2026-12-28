@@ -4,7 +4,7 @@ extension ExportTable {
     public static func payments(_ report: PaymentReport) -> ExportTable {
         let columns = [
             "Sent", "My number", "Chat", "Name", "Phone", "Amount", "Currency", "Provider", "Reference", "Direction",
-            "Evidence", "Confidence", "Counted in totals", "Date on receipt", "From", "To", "Times seen", "Picture",
+            "Evidence", "Confidence", "Why", "Counted in totals", "Date on receipt", "From", "To", "Times seen", "Picture",
         ]
         let rows = report.payments.map { record -> [ExportCell] in
             let payment = record.payment
@@ -13,7 +13,7 @@ extension ExportTable {
                 .optional(record.contactName), .optional(phone: record.phone), .number(payment.amount),
                 .text(payment.currency), .text(payment.provider.title), .optional(payment.reference),
                 .text(record.direction.rawValue), .text(record.evidence.rawValue), .text(payment.confidence.rawValue),
-                .text(record.countsInTotals ? "yes" : "no"), .optional(payment.paidAt), .optional(payment.sender),
+                .text(payment.reasons.joined(separator: "; ")), .text(record.countsInTotals ? "yes" : "no"), .optional(payment.paidAt), .optional(payment.sender),
                 .optional(payment.receiver), .number(Decimal(record.duplicates.count + 1)),
                 .optional(record.picturePath),
             ]

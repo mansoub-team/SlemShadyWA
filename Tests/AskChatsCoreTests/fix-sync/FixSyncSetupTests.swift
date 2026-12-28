@@ -42,14 +42,13 @@ private func pictures(_ count: Int) throws -> (ArchiveStore, Scratch, MediaFolde
 }
 
 @Suite struct FixSyncSetupTests {
-    @Test(arguments: [.tooLarge, .macTooLarge] as [FixSyncLarge])
-    func largeFilesAreNotedAndNeverStopTheRun(kind: FixSyncLarge) async throws {
+    @Test func largeFilesAreNotedAndNeverStopTheRun() async throws {
         let (store, _, folder) = try pictures(8)
         var reader = SetupFakeReader()
-        reader.files = { _ in throw kind.error }
+        reader.files = { _ in throw MediaTooLarge() }
         reader.state = { _ in SyncState(isConnected: false, isSyncing: false, newestMessageAt: nil) }
         let result = try await MediaSync.fetchMissing(
-            account: accountA, reader: reader, store: store, folder: folder, kinds: [.image], limit: 100, sleep: { _ in })
+            account: accountA, reader: reader, store: store, folder: folder, kinds: [.image], sleep: { _ in })
         #expect(result == MediaSyncResult(unavailable: 8))
         let reasons = try await store.database.read { try String.fetchAll($0, sql: "SELECT DISTINCT reason FROM mediaAttempt") }
         #expect(reasons == ["too large"])
@@ -59,11 +58,11 @@ private func pictures(_ count: Int) throws -> (ArchiveStore, Scratch, MediaFolde
         let (store, _, folder) = try pictures(9)
         var reader = SetupFakeReader()
         reader.files = { request in
-            if request.key.stanzaID == "m5" { throw PageFileError.tooLarge }
+            if request.key.stanzaID == "m5" { throw MediaTooLarge() }
             throw SourceError.scriptFailed("no")
         }
         let result = try await MediaSync.fetchMissing(
-            account: accountA, reader: reader, store: store, folder: folder, kinds: [.image], limit: 100, sleep: { _ in })
+            account: accountA, reader: reader, store: store, folder: folder, kinds: [.image], sleep: { _ in })
         #expect(result.unavailable == 9 && result.stopped == nil)
     }
 
@@ -148,9 +147,4 @@ private func pictures(_ count: Int) throws -> (ArchiveStore, Scratch, MediaFolde
         try ran(accountB, "com.google.Chrome/Default", at: day(1))
         #expect(SafariScanner.numbers(lastReadFromSafariIn: store) == [accountA])
     }
-}
-
-enum FixSyncLarge: CaseIterable, Sendable {
-    case tooLarge, macTooLarge
-    var error: any Error { self == .tooLarge ? PageFileError.tooLarge : MediaTooLarge() }
 }

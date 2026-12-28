@@ -56,7 +56,7 @@ enum RecordQueries {
             let key = MessageKey(chatID: row["chatID"], stanzaID: row["stanzaID"])
             let reaction = Reaction(
                 message: key, senderID: row["senderID"], senderName: row["senderName"], emoji: row["emoji"],
-                sentAt: Date(stored: row["sentAt"]))
+                sentAt: Date(stored: row["sentAt"]), isVote: row["isVote"])
             try body(Seen(value: reaction, seenAt: Date(timeIntervalSinceReferenceDate: row["seenAt"])))
         }
     }

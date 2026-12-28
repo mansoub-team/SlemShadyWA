@@ -79,6 +79,34 @@ private func key(_ stanza: String) -> MessageKey { MessageKey(chatID: friend, st
         #expect(await sink.reported.last?.total == 2)
     }
 
+    @Test func readsWhatEachPersonVotedFor() async throws {
+        let poll = row("P", type: "poll_creation", extra: [
+            "pollName": "When?", "pollOptions": [["name": "Friday", "localId": 0], ["name": "Sunday", "localId": 7]]])
+        func vote(_ sender: String, _ chosen: [Int], on stanza: String = "P") -> [String: Any] {
+            ["parentMsgKey": "false_\(friend)_\(stanza)", "sender": sender, "senderTimestampMs": now * 1_000,
+             "selectedOptionLocalIds": chosen]
+        }
+        let browser = FakeBrowser()
+        try await browser.addTab(
+            "1", number: me, messages: [poll], contacts: [["id": friend, "name": "Friend"]],
+            votes: [vote(friend, [0, 7]), vote("\(me)@c.us", []), vote(friend, [3]), vote(friend, [0], on: "gone")])
+        let sink = RecordingSink()
+        try await reader(browser).pull(options: options, into: sink)
+        // An option that is not in the poll and a poll that is not there say nothing.
+        #expect(await sink.reactions.map(\.emoji) == ["☑ Friday, Sunday", ""])
+        #expect(await sink.reactions.allSatisfy(\.isVote))
+        #expect(await sink.reactions.first?.senderName == "Friend")
+        #expect(await sink.messages.map(\.text) == ["When?\n• Friday\n• Sunday"])
+    }
+
+    @Test func aPageWithoutVotesIsReadAllTheSame() async throws {
+        let browser = FakeBrowser()
+        try await browser.addTab("1", number: me, messages: [row("A")], votes: nil)
+        let sink = RecordingSink()
+        try await reader(browser).pull(options: options, into: sink)
+        #expect(await sink.messages.map(\.text) == ["text A"])
+    }
+
     @Test func readsOnlyMissingAndRecentMessages() async throws {
         let browser = FakeBrowser()
         let rows = [row("old-archived"), row("old-new"), row("recent-archived", age: 1),
@@ -91,14 +119,14 @@ private func key(_ stanza: String) -> MessageKey { MessageKey(chatID: friend, st
         #expect(await sink.messages.map(\.key.stanzaID).sorted() == ["old-new", "recent-archived"])
     }
 
-    @Test func readsEightHundredAtATime() async throws {
+    @Test func readsTwoThousandAtATime() async throws {
         let browser = FakeBrowser()
-        let rows = (0..<1700).map { row("m\(10000 + $0)") }
+        let rows = (0..<4100).map { row("m\(10000 + $0)") }
         try await browser.addTab("1", number: me, messages: rows)
         let sink = RecordingSink()
         try await reader(browser, settings: WebPullSettings(pollInterval: .zero)).pull(options: options, into: sink)
-        #expect(await sink.messages.count == 1700)
-        #expect(await browser.evaluate("JSON.stringify(bulkReads)", inTab: "1") == "[800,800,100]")
+        #expect(await sink.messages.count == 4100)
+        #expect(await browser.evaluate("JSON.stringify(bulkReads)", inTab: "1") == "[2000,2000,100]")
     }
 
     @Test func leavesNothingBehindAndNeverCarriesSecretsOrThumbnails() async throws {
@@ -186,7 +214,7 @@ private func key(_ stanza: String) -> MessageKey { MessageKey(chatID: friend, st
         let sink = RecordingSink()
         try await reader(browser, app: .safari).pull(options: options, into: sink)
         #expect(await sink.messages.count == 1)
-        #expect(await !browser.calls.contains("askcnavigate"))
+        #expect(await Set(browser.starts) == [.code])
     }
 
     @Test func permissionAndSettingErrorsSayWhatToDo() async throws {

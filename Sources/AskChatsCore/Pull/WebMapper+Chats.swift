@@ -24,15 +24,28 @@ extension WebMapper {
     }
 
     func reactions(_ rows: [JSONObject]) -> [Reaction] {
+        rows.compactMap { reaction($0, emoji: $0.string("emoji") ?? "", isVote: false) }
+    }
+
+    /// The options each person chose in a poll.
+    func votes(_ rows: [JSONObject]) -> [Reaction] {
         rows.compactMap { row in
-            guard let parent = row.string("msg").flatMap(MessageID.init),
-                  let rawSender = row.string("sender") else { return nil }
-            let sender = directory.canonical(rawSender)
-            let isMine = account != nil && WhatsAppID.phone(sender) == account?.rawValue
-            return Reaction(
-                message: key(parent), senderID: sender, senderName: isMine ? nil : directory.displayName(sender),
-                emoji: row.string("emoji") ?? "", sentAt: row.number("ts").map(Self.date(secondsOrMilliseconds:)))
+            let choices = row.strings("choices")
+            return reaction(row, emoji: choices.isEmpty ? "" : "☑ " + choices.joined(separator: ", "), isVote: true)
         }
+    }
+
+    private func reaction(_ row: JSONObject, emoji: String, isVote: Bool) -> Reaction? {
+        guard let parent = row.string("msg").flatMap(MessageID.init),
+              let sender = row.string("sender").map(directory.canonical) else { return nil }
+        return Reaction(
+            message: key(parent), senderID: sender,
+            senderName: isOwn(sender) ? nil : directory.displayName(sender) ?? EventWords.someone,
+            emoji: emoji, sentAt: row.number("ts").map(Self.date(secondsOrMilliseconds:)), isVote: isVote)
+    }
+
+    func isOwn(_ jid: String) -> Bool {
+        account != nil && WhatsAppID.phone(directory.canonical(jid)) == account?.rawValue
     }
 
     private static func date(secondsOrMilliseconds value: Double) -> Date {

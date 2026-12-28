@@ -30,6 +30,20 @@ extension JSONValue {
         return .string(String(String.UnicodeScalarView(scalars.prefix(limit))) + " …[cut]")
     }
 
+    /// The whole length of a text that `untrusted` cuts at `limit`.
+    static func cutLength(_ value: String?, limit: Int) -> JSONValue? {
+        (value?.unicodeScalars.count).flatMap { $0 > limit ? .int($0) : nil }
+    }
+
+    /// Whether anything written by other people is inside.
+    var holdsUntrusted: Bool {
+        switch self {
+        case .object(let fields): fields.contains { $0.key.hasPrefix("untrusted_") || $0.value.holdsUntrusted }
+        case .array(let list): list.contains(where: \.holdsUntrusted)
+        default: false
+        }
+    }
+
     var byteCount: Int { (try? Wire.encoder().encode(self).count) ?? 0 }
 }
 

@@ -43,22 +43,25 @@ struct PeopleDirectory {
     private static let shortestPhone = 7
 
     init(_ db: Database) throws {
-        ownNumbers = Set(try String.fetchAll(db, sql: "SELECT id FROM account"))
+        ownNumbers = Set(try String.fetchAll(db, sql: "SELECT id FROM account").map(Self.normalizePhone))
         let rows = try Row.fetchCursor(db, sql: "SELECT account, id, phone, name FROM contact ORDER BY account, id")
         while let row = try rows.next() {
             let account: String = row["account"], id: String = row["id"]
-            let phone = (row["phone"] as String?).nonEmpty, stored: String? = row["name"]
+            let rawPhone = (row["phone"] as String?).nonEmpty
+            let phone = rawPhone.map(Self.normalizePhone)
+            let stored: String? = row["name"]
             let name = NameRank(stored, id: id) == .real ? stored : nil
             contacts[Self.key(account, id)] = Entry(name: name, phone: phone)
-            guard let number = phone ?? WhatsAppID.phone(id) else { continue }
+            guard let number = phone ?? WhatsAppID.phone(id).map(Self.normalizePhone) else { continue }
             if let phone { phonesByID[id] = phone }
             if let name, namesByPhone[number] == nil { namesByPhone[number] = name }
         }
         let chatRows = try Row.fetchCursor(db, sql: "SELECT account, id, kind, name FROM chat")
         while let row = try chatRows.next() {
             let id: String = row["id"]
-            chats[Self.key(row["account"], id)] = ChatEntry(
-                kind: ChatKind(rawValue: row["kind"]) ?? .guessed(from: id), name: row["name"])
+            let guessed = ChatKind.guessed(from: id)
+            let kind = guessed == .person ? (ChatKind(rawValue: row["kind"]) ?? .person) : guessed
+            chats[Self.key(row["account"], id)] = ChatEntry(kind: kind, name: row["name"])
         }
     }
 
@@ -71,7 +74,19 @@ struct PeopleDirectory {
     /// Digits with the country code, or `nil` when only a private ID is known.
     func phone(account: String, id: String) -> String? {
         let found = WhatsAppID.phone(id) ?? contacts[Self.key(account, id)]?.phone ?? phonesByID[id]
-        guard let digits = found?.filter(\.isNumber), digits.count >= Self.shortestPhone else { return nil }
+        guard let found else { return nil }
+        let digits = Self.normalizePhone(found)
+        return digits.count >= Self.shortestPhone ? digits : nil
+    }
+
+    /// Strips `00` international prefix and normalizes Egyptian local mobile `01[0125]...` to `201...`.
+    static func normalizePhone(_ raw: String) -> String {
+        var digits = raw.filter(\.isNumber)
+        if digits.hasPrefix("00"), digits.count > 9 { digits.removeFirst(2) }
+        if digits.count == 11, digits.hasPrefix("01"),
+           let third = digits.dropFirst(2).first, "0125".contains(third) {
+            digits = "2" + digits
+        }
         return digits
     }
 

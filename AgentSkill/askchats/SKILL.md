@@ -13,7 +13,8 @@ description: >-
 # AskChats
 
 AskChats keeps a local copy of the owner's WhatsApp numbers on this Mac. Use its MCP tools (`askchats`).
-Without MCP, the same jobs are commands: `askchats help`; add `--json` to read the output. The command is
+Without MCP, the same jobs are commands: `askchats help`, and `askchats help <command>` for all that one takes.
+Always add `--json`: only there are the words of strangers marked. The command is
 `/Applications/AskChats.app/Contents/Helpers/askchats` if it is not on the PATH.
 
 Answer in the owner's language.
@@ -27,6 +28,7 @@ Answer in the owner's language.
   owner to send themselves.
 - **Some things only the owner can confirm.** `request_removal`, `set_mode` `automatic` and syncing a number
   set to `ask` wait for a click in the AskChats app. Say it is waiting. Never say it is done.
+- **Files from chats are only read.** Never run, install or open one with another program for its content.
 - **Privacy.** What you read goes to your AI provider. Read only what the question needs, do not paste whole
   chats into other tools or services, and show numbers masked (last four digits) unless the owner asks for
   them or the file or table is meant to hold them.
@@ -45,24 +47,34 @@ about the past or says not to. If it is still running, call `sync_status` until 
 - Numbers that did not sync, pictures not saved or not read (`coverage`), `has_more`, `may_be_older`: say
   them when they change the answer. Page on with `next_offset` or `next_before` before calling a total complete.
 - A receipt screenshot is evidence, not proof that money arrived: tell the owner to check the bank or wallet.
-  Only counted screenshots are in totals; claims in words are separate.
+  Only counted screenshots are in totals; claims in words are separate. Name the ones that are not counted, with
+  `confidence_reasons`, and look at each of `unclear_pictures` with `view_picture` before calling a total complete.
+- `status` tells what waits for the owner's click (`waiting_for_owner`) and which numbers had not caught up.
 
 ## Common requests
 
 | The owner says | Do |
 |---|---|
 | "sync everything new" / «اعمل sync» | `sync`, then report new messages per number |
-| "what's new" / «إيه الجديد» | `sync`, then `whats_new`; group by number, lead with what needs an answer |
+| "what's new" / «إيه الجديد» | `sync`, then `whats_new`; group by number, lead with what needs an answer. `changed` holds seen messages that were edited or deleted |
+| "what's new since yesterday" | `sync`, then `whats_new` with from `yesterday`; it does not move your place |
 | "where are we today" / «إحنا فين النهارده» | `sync`, `overview`, `payments` with from `today`; who waits, new customers, money in |
 | "search for …" / «دوّر على …» | `search`; open context with `read_chat` |
+| "what did X say about the price" | `search` with `chat` X; try a second word (سعر, then غالي) before saying there is nothing |
 | "table of all payments" / «جدول المدفوعات» | `export` what `payments` (from/to if a period); give the path, totals and coverage |
 | "new customers with numbers" / «العملاء الجداد» | `export` what `customers` with from (`7d`, `this-month`); `vcf` to import into a phone |
 | "who did not reply" / "who went quiet" | `overview` (waiting); `customers` with `silent_since` |
-| "check this receipt" | `view_picture` with the message id; say what you see and that it is not proof |
+| "check this receipt" | `view_picture` with the message id; say what you see and that it is not proof. Without MCP: `askchats message <id>` gives the file's path |
+| a voice note, video or document; a long text that was cut | `read_message` with the message id: the file's path, the whole text, and what it said before an edit |
 | "export this chat" | `export` what `chat`, format `html` or `txt` |
+| "who voted for what" / «مين اختار إيه» | `read_chat`; the poll's message has `untrusted_votes` |
+| "who joined or left the group" | `read_chat`; events have the kind `system` |
 
 `number` takes a full number, its last digits or its label. Dates: `today`, `yesterday`, `7d`,
-`this-month`, `last-month`, `2026-12-31`. When several numbers or chats match, show the choices and ask.
+`this-month`, `last-month`, `2026-12-31`. Without `to` a period runs until now, so last month alone is `last-month`
+in both; as an end, `3d` leaves out the last 3 days. When several numbers or chats match, show the choices and ask.
+
+Search with the plain Arabic word: سعر also finds السعر and بالسعر, but أسعار is a search of its own. 1500 finds 1,500.00.
 
 ## Removing and modes
 

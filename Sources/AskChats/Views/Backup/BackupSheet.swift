@@ -77,9 +77,25 @@ struct BackupSheet: View {
                 ProgressView().controlSize(.small)
             }
             Text(Strings.Sync.step(step)).font(.callout).monospacedDigit()
-            Text(Strings.Backup.keepOpen).font(.callout).foregroundStyle(.secondary)
-            Button(Strings.Backup.stop) { backup.stop() }
+            if let seconds = timeLeft {
+                Text(Strings.Sync.timeLeft(seconds)).font(.callout).foregroundStyle(.secondary)
+            }
+            Text(Strings.Sync.advice(step))
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(Strings.Backup.stop) { backup.stop() }
+                Spacer()
+                Button(Strings.Backup.hide) { backup.hide() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
         }
+    }
+
+    private var timeLeft: TimeInterval? {
+        model.sync.activity.flatMap { $0.account == request.account ? $0.timeLeft.seconds : nil }
     }
 
     private func finished(_ report: SyncReport) -> some View {
@@ -99,11 +115,13 @@ struct BackupSheet: View {
         }
     }
 
-    /// How recent the data is, when WhatsApp had not caught up, and what went wrong afterwards.
+    /// How recent the data is, when WhatsApp had not caught up, which files follow, and what went wrong.
     private func remarks(_ report: SyncReport) -> [String] {
         (report.isUpToDate ? [] : [report.isConfirmed
             ? Strings.Status.behindDetail(report.newestMessageAt)
-            : Strings.Status.unknownDetail(report.newestMessageAt)]) + report.notes
+            : Strings.Status.unknownDetail(report.newestMessageAt)])
+            + (report.filesWaiting > 0 ? [Strings.Backup.filesWaiting(report.filesWaiting)] : [])
+            + report.notes
     }
 
     private func failed(_ advice: FailureAdvice) -> some View {

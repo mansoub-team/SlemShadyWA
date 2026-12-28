@@ -42,16 +42,23 @@ enum PaymentSightings {
         message.sentAt, message.kind, message.archivedPath
         """
 
-    static func find(_ db: Database, accounts: [AccountID]?, timeZone: TimeZone) throws -> [PaymentSighting] {
+    struct Found {
+        var payments: [PaymentSighting] = []
+        /// Receipts whose amount could not be read; their `payment` holds none.
+        var unclear: [PaymentSighting] = []
+    }
+
+    static func find(_ db: Database, accounts: [AccountID]?, timeZone: TimeZone) throws -> Found {
         let numbers = InsightSQL.within("message.account", try InsightSQL.accounts(db, accounts))
-        let pictures = try receipts(db, numbers, timeZone: timeZone)
-        let found = Set(pictures.map(\.rowID))
-        return pictures + (try claims(db, numbers, timeZone: timeZone)).filter { !found.contains($0.rowID) }
+        var found = try receipts(db, numbers, timeZone: timeZone)
+        let pictures = Set(found.payments.map(\.rowID))
+        found.payments += try claims(db, numbers, timeZone: timeZone).payments.filter { !pictures.contains($0.rowID) }
+        return found
     }
 
     private static func receipts(
         _ db: Database, _ numbers: (sql: String, arguments: StatementArguments), timeZone: TimeZone
-    ) throws -> [PaymentSighting] {
+    ) throws -> Found {
         let rows = try Row.fetchCursor(db, sql: """
             SELECT \(columns), mediaText.text AS words
             FROM mediaText JOIN message ON message.id = mediaText.messageID
@@ -64,7 +71,7 @@ enum PaymentSightings {
     /// `CROSS JOIN` makes SQLite start from the text index.
     private static func claims(
         _ db: Database, _ numbers: (sql: String, arguments: StatementArguments), timeZone: TimeZone
-    ) throws -> [PaymentSighting] {
+    ) throws -> Found {
         var arguments: StatementArguments = [claimExpression]
         arguments += numbers.arguments
         let rows = try Row.fetchCursor(db, sql: """
@@ -78,7 +85,7 @@ enum PaymentSightings {
 
     private static func sightings(
         _ rows: RowCursor, evidence: PaymentEvidence, timeZone: TimeZone
-    ) throws -> [PaymentSighting] {
+    ) throws -> Found {
         var candidates: [(words: String, sighting: PaymentSighting)] = []
         let unread = ParsedPayment(amount: 0)
         while let row = try rows.next() {
@@ -92,13 +99,17 @@ enum PaymentSightings {
         }
         // Many chats repeat the same words, so each text is parsed once.
         let parsed = ParsedTexts.parse(Array(Set(candidates.map(\.words))), evidence: evidence, timeZone: timeZone)
-        return candidates.compactMap { words, sighting in
-            parsed[words].map {
+        var found = Found()
+        for (words, sighting) in candidates {
+            if let payment = parsed.payments[words] {
                 var sighting = sighting
-                sighting.payment = $0
-                return sighting
+                sighting.payment = payment
+                found.payments.append(sighting)
+            } else if parsed.unclear.contains(words) {
+                found.unclear.append(sighting)
             }
         }
+        return found
     }
 }
 
@@ -107,20 +118,23 @@ private final class ParsedTexts: @unchecked Sendable {
     private static let chunk = 64
     private let lock = NSLock()
     /// Only touched while `lock` is held, or after all the work has ended.
-    private var found: [String: ParsedPayment] = [:]
+    private var payments: [String: ParsedPayment] = [:]
+    private var unclear: Set<String> = []
 
-    static func parse(_ texts: [String], evidence: PaymentEvidence, timeZone: TimeZone) -> [String: ParsedPayment] {
+    static func parse(
+        _ texts: [String], evidence: PaymentEvidence, timeZone: TimeZone
+    ) -> (payments: [String: ParsedPayment], unclear: Set<String>) {
         let results = ParsedTexts()
         DispatchQueue.concurrentPerform(iterations: (texts.count + chunk - 1) / chunk) { index in
             let part = texts[index * chunk..<min((index + 1) * chunk, texts.count)]
-            let parsed = part.compactMap { text in
-                PaymentParser.parse(text, from: evidence, timeZone: timeZone).map { (text, $0) }
-            }
+            let parsed = part.map { text in (text, PaymentParser.parse(text, from: evidence, timeZone: timeZone)) }
+            let unclear = parsed.filter { evidence == .screenshot && $0.1 == nil && PaymentParser.isUnclear($0.0) }.map(\.0)
             results.lock.withLock {
-                for (text, payment) in parsed { results.found[text] = payment }
+                for case (let text, let payment?) in parsed { results.payments[text] = payment }
+                results.unclear.formUnion(unclear)
             }
         }
-        return results.found
+        return (results.payments, results.unclear)
     }
 }
 

@@ -17,12 +17,17 @@ public enum ArchiveExporter {
         defer { try? files.removeItem(at: staging) }
 
         var seen: Set<AccountID> = []
-        var media = MediaCollector(source: mediaRoot, target: staging.appendingPathComponent(PackageLayout.media))
+        var mediaPaths: [String] = []
+        var seenMedia: Set<String> = []
         let entries = try store.database.read { db in
             try accounts.filter { seen.insert($0).inserted }.map { account in
-                try write(db, account: account, into: staging, media: &media)
+                try write(db, account: account, into: staging) { path in
+                    if seenMedia.insert(path).inserted { mediaPaths.append(path) }
+                }
             }
         }
+        var media = MediaCollector(source: mediaRoot, target: staging.appendingPathComponent(PackageLayout.media))
+        for path in mediaPaths { try media.collect(path) }
         let manifest = ArchiveManifest(
             formatVersion: ArchiveManifest.currentVersion, appName: AppInfo.name, createdAt: Date(), accounts: entries)
         try TransferCoding.encoder().encode(manifest).write(to: staging.appendingPathComponent(PackageLayout.manifest))
@@ -36,7 +41,7 @@ public enum ArchiveExporter {
     }
 
     private static func write(
-        _ db: Database, account: AccountID, into package: URL, media: inout MediaCollector
+        _ db: Database, account: AccountID, into package: URL, onMedia: (String) -> Void
     ) throws -> ArchiveManifest.Account {
         let folder = package.appendingPathComponent("accounts/\(account.rawValue)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -50,7 +55,7 @@ public enum ArchiveExporter {
         try RecordQueries.chats(db, account) { try chats.write($0) }
         try RecordQueries.messages(db, account) { record in
             try messages.write(record)
-            if let path = record.value.media?.archivedPath { try media.collect(path) }
+            if let path = record.value.media?.archivedPath { onMedia(path) }
         }
         try RecordQueries.edits(db, account) { try edits.write($0) }
         try RecordQueries.reactions(db, account) { try reactions.write($0) }

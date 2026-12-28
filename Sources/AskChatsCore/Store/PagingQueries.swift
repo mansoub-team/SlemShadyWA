@@ -34,7 +34,7 @@ struct PageQuery {
             ORDER BY sortAt \(direction), id \(direction) LIMIT ?
             """, arguments: arguments)
         var names = NameDirectory(db: db)
-        let messages = try rows.map { try ArchiveQueries.archived(db, row: $0, names: &names) }
+        let messages = try ArchiveQueries.archivedBatch(db, account: account.rawValue, chatID: chatID, rows: rows, names: &names)
         return direction == "ASC" ? messages : messages.reversed()
     }
 

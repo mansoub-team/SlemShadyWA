@@ -46,7 +46,7 @@ extension MergeWriter {
             .execute(arguments: [account.rawValue, contact.id, phone, name, max(seenAt, oldSeenAt)])
     }
 
-    /// One reaction per sender per message. A removal is kept as an empty emoji so an older copy cannot bring it back.
+    /// One reaction and one vote per sender and message. A removal is kept as an empty emoji so an older copy cannot bring it back.
     func upsert(_ item: Seen<Reaction>) throws {
         let reaction = item.value
         // WhatsApp still has the reactions to what the user deleted here.
@@ -55,10 +55,10 @@ extension MergeWriter {
             """)
         let message: StatementArguments = [account.rawValue, reaction.message.chatID, reaction.message.stanzaID]
         guard try Row.fetchOne(removed, arguments: message) == nil else { return }
-        let key: StatementArguments = [account.rawValue, reaction.message.chatID, reaction.message.stanzaID, reaction.senderID]
+        let key: StatementArguments = [account.rawValue, reaction.message.chatID, reaction.message.stanzaID, reaction.senderID, reaction.isVote]
         let select = try db.cachedStatement(sql: """
             SELECT senderName, emoji, sentAt, seenAt FROM reaction
-            WHERE account = ? AND chatID = ? AND stanzaID = ? AND senderID = ?
+            WHERE account = ? AND chatID = ? AND stanzaID = ? AND senderID = ? AND isVote = ?
             """)
         let row = try Row.fetchOne(select, arguments: key)
         let seenAt = item.seenAt.timeIntervalSinceReferenceDate
@@ -73,8 +73,8 @@ extension MergeWriter {
         var arguments = key
         arguments += [senderName, reaction.emoji, sentAt, seenAt]
         try db.cachedStatement(sql: """
-            INSERT OR REPLACE INTO reaction (account, chatID, stanzaID, senderID, senderName, emoji, sentAt, seenAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO reaction (account, chatID, stanzaID, senderID, isVote, senderName, emoji, sentAt, seenAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .execute(arguments: arguments)
     }

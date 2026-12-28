@@ -6,11 +6,11 @@ enum FakeWhatsAppPage {
     /// The page of a tab signed in as `number`, holding the given stores.
     static func script(
         number: String, messages: [[String: Any]] = [], contacts: [[String: Any]] = [], chats: [[String: Any]] = [],
-        groups: [[String: Any]] = [], reactions: [[String: Any]] = []
+        groups: [[String: Any]] = [], reactions: [[String: Any]] = [], votes: [[String: Any]]? = []
     ) throws -> String {
         func entries(_ rows: [[String: Any]]) -> [[Any]] { rows.map { [$0["id"] ?? "", $0] } }
         let data: [String: Any] = [
-            "number": number, "reactions": reactions,
+            "number": number, "reactions": reactions, "votes": votes ?? NSNull(),
             "stores": ["message": entries(messages), "contact": entries(contacts),
                        "chat": entries(chats), "group-metadata": entries(groups)],
         ]
@@ -52,6 +52,8 @@ enum FakeWhatsAppPage {
         if (row.broken) throw new TypeError('cannot decrypt 201000000009');
         return row.model } },
       WAWebSchemaReactions: { getReactionsTable: () => ({ all: async () => DATA.reactions }) },
+      WAWebPollsVotesSchema: { getTable: () => ({ all: async () => DATA.votes
+        .map(v => ({ ...v, selectedOptionLocalIds: new Uint8Array(v.selectedOptionLocalIds).buffer })) }) },
       WAWebDownloadManager: { downloadManager: { downloadAndMaybeDecrypt: async options => {
         downloads.push(options.directPath);
         const [what, value] = options.directPath.split(':');
@@ -63,6 +65,7 @@ enum FakeWhatsAppPage {
         const bytes = new Uint8Array(Number(value));
         for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
         return bytes.buffer } } } };
+    if (!DATA.votes) delete modules.WAWebPollsVotesSchema;
     var downloads = [];
     var require = name => { if (!(name in modules)) throw new Error('unknown module'); return modules[name] };
     """#

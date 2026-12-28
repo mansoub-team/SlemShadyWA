@@ -154,8 +154,8 @@ private func toolDoneReport() -> SyncReport {
         let client = ToolMCPClient(home.context)
         let tools = try #require(try await client.request("tools/list")["result"]?["tools"]?.list)
         #expect(tools.compactMap { $0["name"]?.text } == [
-            "status", "sync", "sync_status", "whats_new", "search", "list_chats", "read_chat", "overview", "customers",
-            "payments", "export", "view_picture", "set_mode", "request_removal",
+            "status", "sync", "sync_status", "whats_new", "search", "list_chats", "read_chat", "read_message", "overview",
+            "customers", "payments", "export", "view_picture", "set_mode", "request_removal",
         ])
         for tool in tools {
             #expect(tool["inputSchema"]?["type"] == .string("object"))

@@ -16,8 +16,7 @@ struct ChatListColumn: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            // Not on a browser's or app's screen, which has its own single next button.
-            if !model.search.isActive, model.selectedPlace == nil, let account = model.currentAccount {
+            if !model.search.isActive, let account = model.currentAccount {
                 NumberHeader(model: model, account: account)
             }
         }
@@ -71,9 +70,6 @@ struct ChatListColumn: View {
                     description: Text(
                         model.placeNeedingSetup(account) == nil
                             ? Strings.Empty.numberNotArchivedHelp : Strings.Empty.numberNeedsSetupHelp))
-            } else if model.selectedPlace != nil {
-                ContentUnavailableView(
-                    Strings.Empty.placeTitle, systemImage: "tray", description: Text(Strings.Empty.placeHelp))
             } else if model.accounts.isEmpty && model.hasScanned && model.sources.isEmpty {
                 ContentUnavailableView(
                     Strings.Empty.noWhatsAppTitle, systemImage: "questionmark.app.dashed",

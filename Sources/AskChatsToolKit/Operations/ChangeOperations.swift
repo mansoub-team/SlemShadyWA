@@ -42,23 +42,32 @@ struct ChangeOperations: Sendable {
 
     func remove(_ arguments: Arguments) async throws -> Reply {
         let typed = try arguments.required("number")
-        let chatID = try arguments.string("chat_id")
+        let namesChat = try arguments.string("chat_id") ?? arguments.string("chat") != nil
         // "Older than" 90d keeps the last 90 days.
         let before = try arguments.string("before").map { try Period.span($0, context).start }
         let everything = try arguments.flag("all")
-        guard chatID != nil || before != nil || everything else {
-            throw ToolError.usage("Say which chats: chat_id, before (a date), or all set to true for every chat of the number.")
+        guard namesChat || before != nil || everything else {
+            throw ToolError.usage("Say which chats: chat_id or chat, before (a date), or all set to true for every chat of the number.")
         }
+        guard !(namesChat && everything) else { throw ToolError.usage("Give one chat or all, not both.") }
         let book = try NumberBook.archived(context)
         let account = try book.resolve(typed)
+        var chat: Chat?
+        if namesChat {
+            switch try ChatOperations(context: context).choose(context.openStore(), book, arguments) {
+            case .several(let reply): return reply
+            case .one(_, let found): chat = found
+            }
+        }
         let answer = try await link.request(
-            .remove, RemovalRequest(account: account, chatID: chatID, before: before), as: RemovalAnswer.self)
+            .remove, RemovalRequest(account: account, chatID: chat?.id, before: before), as: RemovalAnswer.self)
         let preview = answer.preview
         var data: Fields = [
             "number": .string(account.rawValue), "decision": .string(answer.decision.rawValue),
             "chats": .int(preview.chats), "messages": .int(preview.messages),
         ]
-        data["chat_id"] = .text(chatID)
+        data["chat_id"] = .text(chat?.id)
+        data["untrusted_chat_name"] = .untrusted(chat?.name, limit: 120)
         data["before"] = before.map { .string(context.stamp($0)) }
         data["oldest"] = preview.oldest.map { .string(context.stamp($0)) }
         data["newest"] = preview.newest.map { .string(context.stamp($0)) }

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 public enum BrowserEngine: String, Sendable { case chromium, safari }
@@ -50,9 +49,7 @@ public struct ScanEnvironment: Sendable {
         self.home = home; self.isRunning = isRunning; self.tabs = tabs
     }
 
-    public static let runningApplicationCheck: @Sendable (String) -> Bool = { bundleID in
-        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
-    }
+    public static let runningApplicationCheck: @Sendable (String) -> Bool = { RunningApplications.isRunning($0) }
 
     var applicationSupport: URL { home.appendingPathComponent("Library/Application Support", isDirectory: true) }
 }

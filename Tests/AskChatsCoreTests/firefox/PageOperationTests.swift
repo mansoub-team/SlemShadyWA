@@ -107,9 +107,9 @@ private func patterned(_ count: Int) -> Data { Data((0..<count).map { UInt8($0 %
             media("false_\(friend)_said", path: "size:3", size: limit + 1),
             media("false_\(friend)_grew", path: "size:\(limit + 1)", size: 3),
         ])
-        await #expect(throws: PageFileError.tooLarge) { try await reader(browser).file(for: request("said")) }
+        await #expect(throws: MediaTooLarge()) { try await reader(browser).file(for: request("said")) }
         #expect(await browser.evaluate("JSON.stringify(downloads)", inTab: "1") == "[]")
-        await #expect(throws: PageFileError.tooLarge) { try await reader(browser).file(for: request("grew")) }
+        await #expect(throws: MediaTooLarge()) { try await reader(browser).file(for: request("grew")) }
     }
 
     @Test func aFileAtTheLimitCrossesAppleScriptInPieces() async throws {
@@ -148,6 +148,54 @@ private func patterned(_ count: Int) -> Data { Data((0..<count).map { UInt8($0 %
         #expect(await browser.evaluate("JSON.stringify(downloads)", inTab: "1") == "[]")
     }
 
+    /// Six files whose downloads end only when `finish` is evaluated in the page.
+    private func slowPage() async throws -> (FakeBrowser, [MediaRequest]) {
+        let names = ["A", "B", "C", "D", "E", "F"]
+        let browser = FakeBrowser()
+        try await browser.addTab("1", number: me, messages: names.map { media("false_\(friend)_\($0)", path: "size:3") })
+        await browser.evaluate("""
+            var held = [], finish = () => held.splice(0).forEach(done => done());
+            modules.WAWebDownloadManager.downloadManager.downloadAndMaybeDecrypt = options => {
+              downloads.push(options.directPath);
+              return new Promise(done => held.push(() => done(new Uint8Array(3).buffer))) }; ''
+            """, inTab: "1")
+        return (browser, names.map { request($0) })
+    }
+
+    private func waitFor(_ count: Int, downloadsIn browser: FakeBrowser) async throws {
+        for _ in 0..<2_000 where await browser.evaluate("'' + downloads.length", inTab: "1") != "\(count)" {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await browser.evaluate("'' + downloads.length", inTab: "1") == "\(count)")
+    }
+
+    @Test func aStoppedRunStartsNoFurtherDownload() async throws {
+        let (browser, wanted) = try await slowPage()
+        let reader = try reader(browser)
+        let run = Task { try await reader.files(for: wanted) }
+        try await waitFor(3, downloadsIn: browser)
+        run.cancel()
+        await #expect(throws: CancellationError.self) { try await run.value }
+        await browser.evaluate("finish()", inTab: "1")
+        #expect(await browser.evaluate("'' + downloads.length", inTab: "1") == "3")
+        #expect(await browser.evaluate("'' + ('data-askc-files' in attributes)", inTab: "1") == "false")
+    }
+
+    @Test func aNewerRunTakesOverSoTwoNeverDownloadSideBySide() async throws {
+        let (browser, wanted) = try await slowPage()
+        let first = try reader(browser), second = try reader(browser)
+        let old = Task { try await first.files(for: wanted) }
+        try await waitFor(3, downloadsIn: browser)
+        let new = Task { try await second.files(for: [wanted[5]]) }
+        try await waitFor(4, downloadsIn: browser)
+        await browser.evaluate("finish()", inTab: "1")
+        let file = FileOutcome.file(MediaFile(data: Data(count: 3), fileExtension: "pdf"))
+        #expect(try await old.value == [file, file, file, .notTried, .notTried, .notTried])
+        #expect(try await new.value == [file])
+        #expect(await browser.evaluate("'' + downloads.length", inTab: "1") == "4")
+        #expect(await browser.evaluate("JSON.stringify(attributes)", inTab: "1") == "{}")
+    }
+
     @Test func namesFilesAfterTheirType() {
         #expect(FileEnding.of(name: nil, mimeType: "audio/ogg; codecs=opus") == "ogg")
         #expect(FileEnding.of(name: "noending", mimeType: "image/jpeg") == "jpg")
@@ -167,10 +215,11 @@ private func patterned(_ count: Int) -> Data { Data((0..<count).map { UInt8($0 %
 
     private let newest = Date(timeIntervalSince1970: 1_700_000_000)
 
-    @Test func missingModulesCountAsConnectedAndIdle() async throws {
-        #expect(try await state() == SyncState(isConnected: true, isSyncing: false, newestMessageAt: newest))
+    @Test func missingModulesCountAsIdleButLeaveTheConnectionOpen() async throws {
+        #expect(try await state()
+            == SyncState(isConnected: true, isSyncing: false, newestMessageAt: newest, isConfirmed: false))
         let bare = try await state("require = undefined; delete DATA.stores.chat")
-        #expect(bare == SyncState(isConnected: true, isSyncing: false, newestMessageAt: nil))
+        #expect(bare == SyncState(isConnected: true, isSyncing: false, newestMessageAt: nil, isConfirmed: false))
     }
 
     @Test(arguments: [
@@ -189,6 +238,8 @@ private func patterned(_ count: Int) -> Data { Data((0..<count).map { UInt8($0 %
     ])
     func readsWhatWhatsAppSaysAboutItself(changes: String, isConnected: Bool, isSyncing: Bool) async throws {
         let found = try await state(changes)
-        #expect(found == SyncState(isConnected: isConnected, isSyncing: isSyncing, newestMessageAt: newest))
+        #expect(found == SyncState(
+            isConnected: isConnected, isSyncing: isSyncing, newestMessageAt: newest,
+            isConfirmed: changes.contains("WAWebSocketModel")))
     }
 }

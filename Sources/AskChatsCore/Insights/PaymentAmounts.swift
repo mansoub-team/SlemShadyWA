@@ -15,18 +15,22 @@ enum PaymentAmounts {
     }
 
     private static let currencyWords =
-        #"egp|egyptian pounds?|l\.e\.?|le|pounds?|geneh|gneh|genih|gnih|ginih|جنيهات|جنيها|جنيه|ج\.م\.?|ج\. م\.?|ج|\$|usd|dollars?|دولار|sar|ريال|aed|درهم|eur|euros?|يورو"#
+        #"egp|egyptian pounds?|l\.e\.?|le|pounds?|geneh|gneh|genih|gnih|ginih|جنيه مصري|جنيهات|جنيها|جنيه|ج\.م\.?|ج\. م\.?|ج|\$|usd|dollars?|دولار|sar|ريال|aed|درهم|eur|euros?|يورو"#
     private static let currencyAfter = Pattern(#"^ ?(?:\.00 ?)?("# + currencyWords + #")(?![\p{L}])"#)
     private static let currencyBefore = Pattern(#"(?<![\p{L}])("# + currencyWords + #")\.? ?[:\-]? ?$"#)
     private static let currencyAlone = Pattern(#"^("# + currencyWords + #")\.?$"#)
 
     /// Arabic writes "the", "with" and "and" onto the number: "ال500", "بـ500" (the stretch mark is already gone).
     private static let number = Pattern(
-        #"(?<![\d.,+])(?:(?<!\p{L})|(?<=(?<![\p{L}\d])(?:[وف]|[وف]?(?:ال|بال|ب|لل|ل))))\d+(?:[.,]\d+)*(?!\d)"#)
+        #"(?<![\d.,+])(?:(?<!\p{L})|(?<=(?<![\p{L}\d])(?:[وف]|[وف]?(?:ال|بال|ب|لل|ل))))(?:\d{1,3}(?: \d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)*)(?!\d)"#)
+    private static let exactAmountLabel = Pattern(#"\bamount\b|المبلغ|مبلغ|قيمه"#)
     private static let amountLabel = Pattern(
         #"amount|total|you sent|you paid|\bsent\b|\bpaid\b|transferred|المبلغ|مبلغ|قيمه|اجمالي|تحويل|حولت|دفعت|بعت|[7h]aw+[ae]*lt|dafa?3"#)
     private static let notAmountBefore = Pattern(
-        #"(?:\bfees?|\bbalance|\bcharges?|رسوم|مصاريف|عموله|رصيد\p{L}*)(?: \p{L}+){0,2} ?[:\-]? ?(?:egp |جنيه )?$"#)
+        #"(?:\bfees?|\bbalance|\bcharges?|\bvat\b|\btax\b|رسوم|مصاريف|عموله|ضريبه|القيمه المضافه|رصيد\p{L}*)(?: \p{L}+){0,3} ?[:\-]? ?(?:egp |جنيه )?$"#)
+    private static let notAmountHeading = Pattern(
+        #"^(?:available |current |remaining |new |ending )?(?:balance|الرصيد\p{L}*|رصيد\p{L}*|المتبقي)(?: \p{L}+){0,3} ?[:\-]?$"#)
+    private static let onlyCurrency = Pattern(#"^("# + currencyWords + #")\.? ?[:\-]? ?$"#)
 
     /// Things made of digits that are never money, removed before looking. An open-ended run is only tried from
     /// its start, or a long run of one character takes quadratic time.
@@ -56,15 +60,21 @@ enum PaymentAmounts {
         return number.all(in: line).compactMap { match in
             guard let value = value(of: String(line[match.range])) else { return nil }
             let head = String(line[..<match.range.lowerBound]), tail = String(line[match.range.upperBound...])
-            // A figure under a "Fees" or "Balance" heading belongs to that heading.
-            if notAmountBefore.matches(head.isEmpty ? previous : head) { return nil }
+            let headBlankOrCurrency = head.trimmingCharacters(in: .whitespaces).isEmpty || onlyCurrency.matches(head.trimmingCharacters(in: .whitespaces))
+            // A figure under a "Fees" or "Balance" heading belongs to that heading, even if currency precedes it.
+            if notAmountBefore.matches(headBlankOrCurrency ? previous : head) { return nil }
+            // OCR sometimes places a balance figure on the line above its "Available balance" label.
+            if headBlankOrCurrency, notAmountHeading.matches(next.trimmingCharacters(in: .whitespaces)) { return nil }
             var written = currencyAfter.first(in: tail)?[1] ?? currencyBefore.first(in: head)?[1]
             if written == nil, head.isEmpty, tail.isEmpty {
                 written = currencyAlone.first(in: next)?[1] ?? currencyAlone.first(in: previous)?[1]
             }
             var score = written == nil ? 0 : 4
-            if amountLabel.matches(head) { score += 3 }
-            if head.isEmpty, amountLabel.matches(previous), !previous.contains(where: \.isNumber) { score += 3 }
+            if exactAmountLabel.matches(head) { score += 4 }
+            else if amountLabel.matches(head) { score += 3 }
+            if headBlankOrCurrency, amountLabel.matches(previous), !previous.contains(where: \.isNumber) {
+                score += exactAmountLabel.matches(previous) ? 4 : 3
+            }
             return Candidate(
                 value: value, currency: written.map(code), score: score, line: index, range: match.range, context: line)
         }
@@ -80,10 +90,11 @@ enum PaymentAmounts {
         }
     }
 
-    /// Reads "1,500.50", "1.500,50", "1500" and "500,5". Phone and reference numbers give `nil`.
+    /// Reads "1,500.50", "1 500.00", "1.500,50", "1500" and "500,5". Phone and reference numbers give `nil`.
     static func value(of text: String) -> Decimal? {
-        let groups = text.split(whereSeparator: { $0 == "." || $0 == "," }).map(String.init)
-        let marks = text.filter { $0 == "." || $0 == "," }
+        let normalized = text.replacingOccurrences(of: " ", with: ",")
+        let groups = normalized.split(whereSeparator: { $0 == "." || $0 == "," }).map(String.init)
+        let marks = normalized.filter { $0 == "." || $0 == "," }
         guard let first = groups.first, groups.count == marks.count + 1 else { return nil }
         // Leading zeros and very long runs are identifiers.
         if first.count > 1, first.hasPrefix("0") { return nil }

@@ -7,11 +7,34 @@ struct Period: Equatable {
 
     static let help = "today, yesterday, 7d (the last 7 days), this-month, last-month or a date such as 2026-12-31"
 
-    /// `--to` includes the whole day it names.
+    /// `to` includes the whole day it names, except that 3d leaves the last 3 days out.
     static func read(_ arguments: Arguments, _ context: ToolContext) throws -> Period {
-        Period(
+        let period = Period(
             from: try arguments.string("from").map { try span($0, context).start },
-            to: try arguments.string("to").map { try span($0, context).end })
+            to: try arguments.string("to").map {
+                let span = try span($0, context)
+                return isCount($0) ? span.start : span.end
+            })
+        // An empty answer to a period that cannot hold anything would read as "nothing happened".
+        if let from = period.from {
+            guard from <= context.now() else { throw ToolError.usage("from is in the future.") }
+            if let to = period.to, from >= to { throw ToolError.usage("from must be before to. Check the two dates.") }
+        }
+        return period
+    }
+
+    private static func isCount(_ word: String) -> Bool { word.trimmingCharacters(in: .whitespaces).lowercased().hasSuffix("d") }
+
+    /// Said with an answer, so that "last-month" on its own is not taken for that month alone. `nil` without dates.
+    func sentence(_ context: ToolContext) -> String? {
+        func day(_ date: Date) -> String { String(context.stamp(date).prefix(10)) }
+        let last = to.map { day($0.addingTimeInterval(-1)) }
+        return switch (from.map(day), last) {
+        case (nil, nil): nil
+        case (let from?, let last?): from == last ? "On \(from)." : "From \(from) to \(last)."
+        case (let from?, nil): "From \(from) until now."
+        case (nil, let last?): "Up to \(last)."
+        }
     }
 
     /// The days one word stands for.

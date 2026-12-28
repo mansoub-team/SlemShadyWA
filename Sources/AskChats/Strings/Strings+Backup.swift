@@ -8,8 +8,17 @@ extension Strings {
         static let never = "Never synced"
         static let runningTitle = "Syncing"
         static let preparing = "Checking the signed-in number…"
-        static let keepOpen = "Keep WhatsApp open until this finishes."
+        static let keepOpen = "Keep WhatsApp open for now. AskChats says when it is no longer needed."
+        static let messagesReady = "The chats are ready to read. Keep WhatsApp open while their files are saved."
+        static let finishedWithWhatsApp = "Finished with WhatsApp. You can close it."
         static let stop = "Stop"
+        static let hide = "Continue in Background"
+        static func filesWaiting(_ count: Int) -> String {
+            let number = count.formatted(.number.locale(Strings.locale))
+            return count == 1
+                ? "1 older file follows with the next sync."
+                : "\(number) older files follow, some with each sync, so that WhatsApp is not hurried."
+        }
         static let finishedTitle = "Sync finished"
         static let failedTitle = "Sync did not finish"
         static let nothingNew = "Everything was already archived."

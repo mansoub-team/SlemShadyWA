@@ -19,8 +19,9 @@ public enum PageOperation: Sendable, Equatable {
     case messageIDs(after: String?, count: Int)
     case messages(ids: [String])
     case reactions
+    case votes
     case state
-    case file(messageID: String)
+    case files(messageIDs: [String])
 
     public var name: String {
         switch self {
@@ -29,14 +30,15 @@ public enum PageOperation: Sendable, Equatable {
         case .messageIDs: "messageIDs"
         case .messages: "messages"
         case .reactions: "reactions"
+        case .votes: "votes"
         case .state: "state"
-        case .file: "file"
+        case .files: "files"
         }
     }
 
     public var arguments: JSONValue {
         switch self {
-        case .preflight, .reactions, .state:
+        case .preflight, .reactions, .votes, .state:
             .object([:])
         case .records(let store, let after, let count):
             .object(["store": .string(store.rawValue), "after": Self.cursor(after), "count": .number(Double(count))])
@@ -44,9 +46,14 @@ public enum PageOperation: Sendable, Equatable {
             .object(["after": Self.cursor(after), "count": .number(Double(count))])
         case .messages(let ids):
             .object(["ids": .array(ids.map(JSONValue.string))])
-        case .file(let messageID):
-            .object(["messageID": .string(messageID)])
+        case .files(let messageIDs):
+            .object(["messageIDs": .array(messageIDs.map(JSONValue.string))])
         }
+    }
+
+    /// The only operation that makes WhatsApp use the network.
+    var downloads: Bool {
+        if case .files = self { true } else { false }
     }
 
     private static func cursor(_ key: String?) -> JSONValue { key.map(JSONValue.string) ?? .null }

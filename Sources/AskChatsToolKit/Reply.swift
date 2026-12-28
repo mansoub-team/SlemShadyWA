@@ -42,6 +42,11 @@ enum Terminal {
         return joined.count > limit ? String(joined.prefix(limit)) + "…" : joined
     }
 
+    /// Every line marked, so that words inside a text cannot pass for part of the answer.
+    static func block(_ text: String) -> [String] {
+        clean(text).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { "  | \($0)" }
+    }
+
     static func field(_ value: JSONValue?, _ key: String, limit: Int = 200) -> String? {
         switch value?[key] {
         case .string(let text): line(text, limit: limit)

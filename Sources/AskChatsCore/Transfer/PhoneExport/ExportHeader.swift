@@ -140,7 +140,7 @@ struct ExportHeader {
             let words: [(String, DayHalf)] = [
                 ("a. m.", .morning), ("p. m.", .afternoon), ("a.m.", .morning), ("p.m.", .afternoon),
                 ("am", .morning), ("pm", .afternoon), ("vorm.", .morning), ("nachm.", .afternoon),
-                ("صباحًا", .morning), ("صباحا", .morning), ("مساءً", .afternoon), ("مساء", .afternoon),
+                ("صباحًا", .morning), ("صباحاً", .morning), ("صباحا", .morning), ("مساءً", .afternoon), ("مساء", .afternoon),
                 ("ص", .morning), ("م", .afternoon),
             ]
             for (word, half) in words where take(word) { return half }

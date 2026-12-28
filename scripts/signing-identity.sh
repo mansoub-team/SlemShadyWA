@@ -89,7 +89,10 @@ search_list() {
 
 unlock() {
   local password
-  password="$(keychain_password)" || fail "the keychain password is missing. Restore a backup with: $0 import <file>"
+  if ! password="$(keychain_password)"; then
+    has_password || fail "the keychain password is missing. Restore a backup with: $0 import <file>"
+    fail "macOS asked to read the signing password and got no yes. Run this again and click Allow."
+  fi
   printf 'unlock-keychain -p "%s" "%s"\n' "$password" "$KEYCHAIN" | quietly || fail "could not unlock $KEYCHAIN"
 }
 

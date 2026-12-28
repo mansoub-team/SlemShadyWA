@@ -1,6 +1,6 @@
 import Foundation
 
-/// The steps of one pull: check, contacts and chats, the list of messages, the messages, reactions.
+/// The steps of one pull: check, contacts and chats, the list of messages, the messages, reactions and votes.
 struct WebPull {
     let page: any WhatsAppPage
     let account: AccountID
@@ -17,6 +17,7 @@ struct WebPull {
         let wanted = try await wantedMessages(mapper, knownChats: Set(chats.map(\.id)))
         try await readMessages(wanted, mapper)
         let reactions = mapper.reactions(try await page.call(.reactions).objects("rows"))
+            + mapper.votes(try await page.call(.votes).objects("rows"))
         if !reactions.isEmpty { try await sink.receive(PullBatch(reactions: reactions)) }
     }
 

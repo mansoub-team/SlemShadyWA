@@ -40,8 +40,11 @@ public struct PhoneExport: Sendable {
         }
     }
 
-    /// `nil` when the export does not hold the file. A zipped file is unpacked into a private
-    /// temporary folder that is removed before returning.
+    /// Files up to this size are inflated directly in memory to avoid per-file temp folders.
+    private static let inMemoryLimit = 64 << 20
+
+    /// `nil` when the export does not hold the file. Large zipped files are unpacked via a private
+    /// temporary folder; normal files are inflated directly in memory.
     public func data(of name: String) throws -> Data? {
         switch files[Self.key(name)] {
         case nil: return nil
@@ -50,6 +53,7 @@ public struct PhoneExport: Sendable {
             return try Data(contentsOf: file, options: .mappedIfSafe)
         case .zipped(let entry):
             guard let zip else { return nil }
+            if entry.size <= Self.inMemoryLimit { return try zip.readData(entry) }
             return try Self.unpacked(entry, of: zip)
         }
     }

@@ -13,7 +13,7 @@ public struct PhoneExportImportResult: Sendable, Equatable {
 }
 
 public enum PhoneExportImporter {
-    private static let batchSize = 2000
+    private static let batchSize = 5000
 
     /// Writes one previewed export. Running it again, or with a longer export of the same chat, adds nothing twice.
     @discardableResult
@@ -61,17 +61,20 @@ public enum PhoneExportImporter {
             result.added += merged.added
             result.updated += merged.updated
         }
+        var pendingFills: [(rowID: Int64, message: Message, path: String, replaces: Bool)] = []
         for fill in plan.fills {
             guard let file = fill.draft.file, let path = try writer.save(file) else { continue }
             var message = fill.draft.message
             message.media?.archivedPath = path
-            if fill.replaces {
-                try store.phoneExportFill(fill.rowID, with: message)
-                result.updated += 1
-            } else {
-                try store.mediaSaved(fill.rowID, path: path)
-            }
+            pendingFills.append((rowID: fill.rowID, message: message, path: path, replaces: fill.replaces))
             result.filesSaved += 1
+            if pendingFills.count >= 500 {
+                result.updated += try store.phoneExportApplyFills(pendingFills)
+                pendingFills.removeAll(keepingCapacity: true)
+            }
+        }
+        if !pendingFills.isEmpty {
+            result.updated += try store.phoneExportApplyFills(pendingFills)
         }
         try store.phoneExportStopFetching(account: account, chatID: chatID)
         return result
@@ -154,8 +157,9 @@ private struct ExportPlan {
             let draft = drafts[index]
             guard let row = imported[draft.message.key.stanzaID] else { return true }
             claimed.insert(row.rowID)
-            // Deleted here, or since completed by an export with media: leave it alone.
-            guard !row.probe.isRemoved, !draft.isOmitted || row.isOmitted else { return false }
+            // Deleted here, already edited by a newer export, or completed by an export with media: leave it alone.
+            guard !row.probe.isRemoved, !draft.isOmitted || row.isOmitted,
+                  !(row.isEdited && !draft.message.isEdited) else { return false }
             var message = draft.message
             message.media?.archivedPath = row.archivedPath
             chosen[index] = Write(message: message, file: row.archivedPath == nil ? draft.file : nil)

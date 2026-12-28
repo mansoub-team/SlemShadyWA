@@ -44,15 +44,93 @@ enum SearchText {
         return String(scalars).lowercased()
     }
 
+    /// What the index holds: the text as written, then the other forms somebody may look for.
+    static func indexed(_ text: String) -> String {
+        let plain = normalize(text)
+        var seen: Set<String> = []
+        let forms = (words(plain).flatMap(stems) + groupedNumbers(plain) + emoji(plain)).filter { seen.insert($0).inserted }
+        return forms.isEmpty ? plain : plain + "\n" + forms.joined(separator: " ")
+    }
+
     /// An FTS5 expression built only from quoted runs of letters and digits, so user input is never syntax.
     static func matchExpression(for query: String) -> String? {
+        let words = words(namingEmoji(joiningNumbers(normalize(query)))).prefix(32)
+        return words.isEmpty ? nil : words.enumerated().map { index, word in
+            let typed = "\"\(word)\"" + (index == words.count - 1 ? "*" : "")
+            // "السعر" also means "سعر" and "بسعر". One letter is only taken off in the index: "كتاب" is not "تاب".
+            return withoutArticle(word).map { "(\(typed) OR \"\($0)\")" } ?? typed
+        }.joined(separator: " AND ")
+    }
+
+    private static func words(_ plain: String) -> [String] {
         let wordCharacters = CharacterSet.alphanumerics
-        let words = normalize(query).unicodeScalars
+        return plain.unicodeScalars
             .split { !wordCharacters.contains($0) }
             .filter { $0.contains { !$0.properties.isDefaultIgnorableCodePoint && $0.properties.generalCategory != .nonspacingMark } }
-            .prefix(32)
-            .map { "\"\(String($0))\"" }
-        guard !words.isEmpty else { return nil }
-        return words.joined(separator: " ") + "*"
+            .map { String($0) }
+    }
+}
+
+// MARK: Arabic words
+
+/// Arabic writes "the", "and", "with", "to" and "like" onto the word. These take them off again.
+extension SearchText {
+    /// Longest first.
+    private static let articles = ["وبال", "فبال", "وكال", "وال", "فال", "بال", "كال", "ولل", "فلل", "لل", "ال"]
+    /// What is left must still look like a word.
+    private static let shortestStem = 3
+
+    private static func without(_ prefix: String, _ word: String) -> String? {
+        guard word.hasPrefix(prefix), word.count >= prefix.count + shortestStem else { return nil }
+        return String(word.dropFirst(prefix.count))
+    }
+
+    static func withoutArticle(_ word: String) -> String? {
+        articles.lazy.compactMap { without($0, word) }.first
+    }
+
+    static func stems(_ word: String) -> [String] {
+        if let stem = withoutArticle(word) { return [stem] }
+        var stems: [String] = []
+        for letters in [["و", "ف"], ["ب", "ل", "ك"]] {
+            if let stem = letters.lazy.compactMap({ without($0, stems.last ?? word) }).first { stems.append(stem) }
+        }
+        return stems
+    }
+}
+
+// MARK: Numbers and emoji
+
+extension SearchText {
+    /// 1,500 and 1.500, with the Arabic marks too.
+    private static let grouped = Pattern(#"(?<![\d.,])\d{1,3}(?:[.,'’،٬]\d{3})+(?!\d)"#)
+    private static let zeroFraction = Pattern(#"(?<=\d)[.,٫]0{1,2}(?![\d.,])"#)
+
+    private static func groupedNumbers(_ plain: String) -> [String] {
+        guard plain.contains(where: \.isNumber) else { return [] }
+        return grouped.all(in: plain).map { String(plain[$0.range]).filter(\.isNumber) }
+    }
+
+    /// "1,500.00" as "1500", which is also how the index knows it.
+    private static func joiningNumbers(_ plain: String) -> String {
+        guard plain.contains(where: \.isNumber) else { return plain }
+        var result = zeroFraction.removing(from: plain)
+        for match in grouped.all(in: result).reversed() {
+            result.replaceSubrange(match.range, with: String(result[match.range]).filter(\.isNumber))
+        }
+        return result
+    }
+
+    /// The index has no place for symbols, so an emoji is known by its code.
+    private static func name(_ scalar: Unicode.Scalar) -> String? {
+        let isEmoji = scalar.properties.isEmojiPresentation || (scalar.properties.isEmoji && scalar.value > 0x2000)
+        guard isEmoji, !scalar.properties.isEmojiModifier else { return nil }
+        return "emoji" + String(scalar.value, radix: 16)
+    }
+
+    private static func emoji(_ plain: String) -> [String] { plain.unicodeScalars.compactMap(name) }
+
+    private static func namingEmoji(_ plain: String) -> String {
+        plain.unicodeScalars.map { scalar in name(scalar).map { " \($0) " } ?? String(scalar) }.joined()
     }
 }

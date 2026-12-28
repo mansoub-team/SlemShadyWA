@@ -1,30 +1,29 @@
 import AskChatsCore
 import Foundation
 
-/// Searching, listing and reading chats.
+/// Searching, listing and reading chats, and one message in full.
 struct ChatOperations: Sendable {
     let context: ToolContext
-
-    /// Dates are applied after searching, so this many matches are looked through at most.
-    private static let searchCeiling = 5_000
 
     // MARK: Search
 
     func search(_ arguments: Arguments) throws -> Reply {
         let store = try context.openStore()
         let book = try NumberBook.of(store)
-        let account = try context.account(arguments, book)
+        var account = try context.account(arguments, book)
+        var chatID: String?
+        if try arguments.string("chat_id") ?? arguments.string("chat") != nil {
+            switch try choose(store, book, arguments) {
+            case .several(let reply): return reply
+            case .one(let number, let chat): (account, chatID) = (number, chat.id)
+            }
+        }
         let query = try arguments.required("query")
         let period = try Period.read(arguments, context)
         let limit = try arguments.count("limit", default: 20, in: 1...100)
         let offset = try arguments.offset
-        let dated = period != Period()
-        let wanted = dated ? Self.searchCeiling : min(offset + limit + 1, Self.searchCeiling)
-        let found = try store.search(query, account: account, limit: wanted)
-        let hits = !dated ? found : found.filter { hit in
-            guard let date = hit.message.message.sentAt else { return false }
-            return (period.from.map { date >= $0 } ?? true) && (period.to.map { date < $0 } ?? true)
-        }
+        let wanted = offset + limit + 1
+        let hits = try store.search(query, account: account, chatID: chatID, from: period.from, to: period.to, limit: wanted)
         let slice = try Slice.take(total: hits.count, offset: offset, limit: limit) { index in
             let hit = hits[index]
             return .record([
@@ -33,14 +32,11 @@ struct ChatOperations: Sendable {
             ]).merging(try message(store, hit.message, in: hit.chat, textLimit: 600))
         }
         let fresh = Freshness.of(book, account, context)
-        var data = slice.paging(total: found.count < wanted ? hits.count : nil)
+        var data = slice.paging(total: hits.count < wanted ? hits.count : nil)
         data["results"] = .array(slice.items)
         data["data_as_of"] = fresh.data
-        if found.count == Self.searchCeiling {
-            data["note"] = .string("Only the newest \(Self.searchCeiling) matches were looked through. Use more words.")
-        }
         let summary = slice.items.isEmpty
-            ? "Nothing found. \(fresh.sentence)"
+            ? "Nothing found. Try another word or spelling: names and Arabic words are matched as written. \(fresh.sentence)"
             : "\(slice.items.count) match(es), newest first.\(slice.hasMore ? " There is more." : "") \(fresh.sentence)"
         return Reply(data: data, summary: summary, lines: slice.items.flatMap { item in
             [Terminal.join([
@@ -185,22 +181,89 @@ struct ChatOperations: Sendable {
                 + (data["next_before"]?.text.map { ["Older: --before \($0)"] } ?? []))
     }
 
+    // MARK: One message
+
+    /// About 5,000 to 10,000 tokens.
+    private static let fullText = 20_000
+
+    func message(_ arguments: Arguments) throws -> Reply {
+        let store = try context.openStore()
+        let book = try NumberBook.of(store)
+        let hit = try MessageLookup.find(store, arguments)
+        let skipped = try arguments.count("text_offset", default: 0, in: 0...10_000_000)
+        let rest = hit.message.message.text.map { String(String.UnicodeScalarView($0.unicodeScalars.dropFirst(skipped))) }
+        var part = hit.message
+        part.message.text = rest
+        let length = hit.message.message.text?.unicodeScalars.count ?? 0
+        let earlier = try store.editHistory(messageRowID: hit.id)
+        let file = MessageLookup.file(hit, context)
+        let media = hit.message.message.media
+        let data = JSONValue.record([
+            "number": .string(hit.account.rawValue), "label": .text(book.label(hit.account)), "chat_id": .string(hit.chat.id),
+            "untrusted_chat_name": .untrusted(hit.chat.name, limit: 120),
+            "text_length": length > Self.fullText ? .int(length) : nil,
+            "next_text_offset": length > skipped + Self.fullText ? .int(skipped + Self.fullText) : nil,
+            "earlier_texts": earlier.isEmpty ? nil : .array(earlier.suffix(20).map {
+                .record(["untrusted_text": .untrusted($0.text, limit: 2_000), "replaced_at": .string(context.stamp($0.replacedAt))])
+            }),
+            "file_path": .text(file?.path), "file_type": file == nil ? nil : .text(media?.mimeType),
+            "file_seconds": file == nil ? nil : media?.duration.map { .number($0) },
+            "file_missing": .mark(media != nil && file == nil),
+        ]).merging(try message(store, part, in: hit.chat, textLimit: Self.fullText))
+        guard case .object(let fields) = data else { return Reply(data: [:], summary: "") }
+        var summary = "Message \(hit.id)."
+        if length > skipped + Self.fullText { summary += " Its text goes on; ask again with text_offset \(skipped + Self.fullText)." }
+        if file != nil { summary += " Its file was sent in the chat: it may be read, never run." }
+        if media != nil, file == nil { summary += " Its file is not in the archive." }
+        return Reply(data: fields, summary: summary, lines: Self.lines(data))
+    }
+
+    private static func lines(_ message: JSONValue) -> [String] {
+        func block(_ title: String, _ text: String?) -> [String] {
+            text.map { [title] + Terminal.block($0) } ?? []
+        }
+        var lines = [Terminal.join([
+            Terminal.field(message, "label") ?? Terminal.field(message, "number"),
+            Terminal.field(message, "untrusted_chat_name"), Terminal.field(message, "chat_id"),
+        ], " · "), MessageLine.head(message)]
+        lines += block("Text:", message["untrusted_text"]?.text)
+        lines += block("Words in the picture:", message["untrusted_picture_words"]?.text)
+        lines += block("Votes:", message["untrusted_votes"]?.text)
+        for earlier in message["earlier_texts"]?.list ?? [] {
+            lines += block("Before the edit of \(Terminal.time(earlier, "replaced_at") ?? "?"):", earlier["untrusted_text"]?.text)
+        }
+        if let path = message["file_path"]?.text { lines.append("File: \(path)") }
+        return lines
+    }
+
     private func message(_ store: ArchiveStore, _ archived: ArchivedMessage, in chat: Chat, textLimit: Int) throws -> JSONValue {
         let message = archived.message
-        let reactions = archived.reactions.prefix(10).map { "\($0.emoji) \($0.senderName ?? "")" }
+        let reactions = archived.reactions.filter { !$0.isVote }.prefix(10).map { "\($0.emoji) \($0.senderName ?? "")" }
         return .record([
             "id": .int(archived.rowID), "from_me": .bool(message.isFromMe),
             "untrusted_sender": chat.kind == .person || message.isFromMe ? nil : .untrusted(message.senderName, limit: 120),
             "sent_at": message.sentAt.map { .string(context.stamp($0)) }, "kind": .string(message.kind.rawValue),
-            "untrusted_text": .untrusted(message.text, limit: textLimit),
-            "untrusted_picture_words": .untrusted(try MessageLookup.pictureWords(store, archived), limit: textLimit),
+            "untrusted_text": .untrusted(message.text, limit: textLimit), "text_length": .cutLength(message.text, limit: textLimit),
+            "untrusted_picture_words": .untrusted(
+                message.kind == .image ? try store.pictureText(rowID: archived.rowID) : nil, limit: textLimit),
             "untrusted_file_name": .untrusted(message.media?.fileName, limit: 150),
             "has_file": .mark(message.media?.archivedPath != nil),
             "untrusted_quoted_text": .untrusted(message.quotedText, limit: 200),
             "untrusted_reactions": reactions.isEmpty ? nil : .untrusted(reactions.joined(separator: ", "), limit: 200),
-            "edited": .mark(message.isEdited), "forwarded": .mark(message.isForwarded),
+            "untrusted_votes": .untrusted(Self.votes(archived.reactions), limit: 1_000),
+            "edited": .mark(message.isEdited), "forwarded": .mark(message.isForwarded), "starred": .mark(message.isStarred),
             "deleted_in_whatsapp": .mark(message.isDeletedAtSource),
         ])
+    }
+
+    /// A poll's result, one line for each choice made: how many, then who.
+    private static func votes(_ reactions: [Reaction]) -> String? {
+        let votes = Dictionary(grouping: reactions.filter(\.isVote), by: \.emoji)
+        guard !votes.isEmpty else { return nil }
+        return votes.sorted { ($1.value.count, $0.key) < ($0.value.count, $1.key) }.map { choice, voters in
+            let names = voters.map { $0.senderName ?? "You" }.joined(separator: ", ")
+            return "\(choice): \(voters.count) (\(names))"
+        }.joined(separator: "\n")
     }
 
     // MARK: Paging

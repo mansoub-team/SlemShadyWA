@@ -58,7 +58,7 @@ private func found(
         let groups = PlaceGroup.build(browsers: await mac.machine.browsers(), sources: mac.sources())
         #expect(groups.map(\.title) == ["Google Chrome", "Brave", "Safari", "Firefox", "WhatsApp", "Ferdium"])
         #expect(groups[0].places.map(\.title) == ["Shop", "Warehouse", "Personal"])
-        #expect(groups[0].places.map(\.hasWhatsApp) == [true, true, false])
+        #expect(groups[0].places.map(\.hasWhatsApp) == [true, true, true])
         #expect(groups[3].places.map(\.id) == [DemoMac.firefoxSales, "org.mozilla.firefox/p7q2.work"])
         #expect(groups.flatMap(\.places).count == Set(groups.flatMap(\.places).map(\.id)).count)
     }
@@ -125,7 +125,7 @@ private final class SpyMac: Sendable {
         #expect(places.nextStep(for: warehouse) == .setUpChromium)
         places.onChange = { await places.refresh(sources: spy.demo.sources()) }
         await places.setUpChromium("com.google.Chrome")
-        #expect(spy.state.withLock { $0.turnedOn } == [["Default", "Profile 1"]])
+        #expect(spy.state.withLock { $0.turnedOn } == [["Default", "Profile 1", "Profile 2"]])
         #expect(places.nextStep(for: try #require(places.place(DemoMac.chromeWarehouse))) == .sync(DemoNumbers.warehouse))
         #expect(places.browsersAllowing.map(\.title) == ["Google Chrome", "Brave"])
         await places.turnOffChromium("com.google.Chrome")

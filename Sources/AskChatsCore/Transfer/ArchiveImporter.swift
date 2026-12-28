@@ -76,7 +76,7 @@ public enum ArchiveImporter {
 
 /// Collects records and merges them a transaction at a time.
 private struct ImportBatcher {
-    private static let size = 1000
+    private static let size = 5000
 
     let store: ArchiveStore
     let account: AccountID

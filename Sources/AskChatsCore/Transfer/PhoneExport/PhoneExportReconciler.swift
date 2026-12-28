@@ -84,13 +84,13 @@ public enum PhoneExportReconciler {
         let copies = try Row.fetchAll(db, sql: sql, arguments: [account.rawValue, imported]).map(ExportRow.init(row:))
         let times = copies.map(\.probe.time)
         guard let first = times.min(), let last = times.max() else { return nil }
-        let synced = try rows(db, account: account, chatID: named[0].id, times: first...last).filter { !$0.isImported }
+        let synced = try rows(db, account: account, chatID: named[0].id, times: first...last, includeRemovedSynced: false).filter { !$0.isImported }
         return ExportMatcher.pair(copies.map(\.probe), with: synced.map(\.probe)).isEmpty ? nil : named[0].id
     }
 
     // MARK: Messages
 
-    /// The chats where an imported message has a synced one close in time, and the span of those.
+    /// The chats where an imported message has a synced one close in time (including removed synced rows).
     private static func overlapping(_ db: Database, account: AccountID) throws -> [(String, ClosedRange<Double>)] {
         try Row.fetchAll(db, sql: """
             SELECT i.chatID AS chatID, MIN(i.sortAt) AS first, MAX(i.sortAt) AS last FROM message AS i
@@ -99,7 +99,7 @@ public enum PhoneExportReconciler {
                     SELECT 1 FROM message AS s INDEXED BY messageOrder
                     WHERE s.account = i.account AND s.chatID = i.chatID
                         AND s.sortAt BETWEEN i.sortAt - 61 AND i.sortAt + 61
-                        AND (s.stanzaID < :prefix OR s.stanzaID >= :end) AND s.removalID IS NULL)
+                        AND (s.stanzaID < :prefix OR s.stanzaID >= :end))
             GROUP BY i.chatID
             """, arguments: [
                 "account": account.rawValue, "prefix": ImportedMessage.stanzaPrefix, "end": ImportedMessage.stanzaEnd,
@@ -107,12 +107,18 @@ public enum PhoneExportReconciler {
     }
 
     private static func rows(
-        _ db: Database, account: AccountID, chatID: String, times: ClosedRange<Double>
+        _ db: Database, account: AccountID, chatID: String, times: ClosedRange<Double>,
+        includeRemovedSynced: Bool = true
     ) throws -> [ExportRow] {
-        try Row.fetchAll(db, sql: """
+        let filter = includeRemovedSynced
+            ? "(removalID IS NULL OR stanzaID < ? OR stanzaID >= ?)"
+            : "removalID IS NULL"
+        var args: StatementArguments = [account.rawValue, chatID, times.lowerBound - 61, times.upperBound + 61]
+        if includeRemovedSynced { args += [ImportedMessage.stanzaPrefix, ImportedMessage.stanzaEnd] }
+        return try Row.fetchAll(db, sql: """
             SELECT \(ExportRow.columns) FROM message
-            WHERE account = ? AND chatID = ? AND sortAt BETWEEN ? AND ? AND removalID IS NULL ORDER BY sortAt, id
-            """, arguments: [account.rawValue, chatID, times.lowerBound - 61, times.upperBound + 61])
+            WHERE account = ? AND chatID = ? AND sortAt BETWEEN ? AND ? AND \(filter) ORDER BY sortAt, id
+            """, arguments: args)
             .map(ExportRow.init(row:))
     }
 
@@ -124,7 +130,15 @@ public enum PhoneExportReconciler {
         let pairs = ExportMatcher.pair(copies.map(\.probe), with: synced.map(\.probe))
         for (copy, match) in pairs {
             if let path = copies[copy].archivedPath { freed.append(path) }
-            try PhoneExportSQL.fold(db, copy: copies[copy].rowID, into: synced[match].rowID)
+            if synced[match].probe.isRemoved {
+                let copyID = copies[copy].rowID
+                for table in ["messageSearch", "mediaSearch"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE rowid = ?", arguments: [copyID])
+                }
+                try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [copyID])
+            } else {
+                try PhoneExportSQL.fold(db, copy: copies[copy].rowID, into: synced[match].rowID)
+            }
         }
         return pairs.count
     }

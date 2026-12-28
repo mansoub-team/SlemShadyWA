@@ -117,8 +117,9 @@ enum ExportMatcher {
     }
 
     private static func sameTime(_ a: ExportProbe, _ b: ExportProbe) -> Bool {
-        if a.isToTheMinute { return (-1..<61).contains(b.time - a.time) }
-        if b.isToTheMinute { return (-1..<61).contains(a.time - b.time) }
+        if a.isToTheMinute && b.isToTheMinute { return abs(a.time - b.time) < 1 }
+        if a.isToTheMinute { return (-1..<60).contains(b.time - a.time) }
+        if b.isToTheMinute { return (-1..<60).contains(a.time - b.time) }
         return abs(a.time - b.time) <= 2
     }
 

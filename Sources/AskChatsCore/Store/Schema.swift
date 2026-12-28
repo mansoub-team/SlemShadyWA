@@ -13,6 +13,12 @@ enum Schema {
             try db.execute(sql: upkeepTables)
             try indexMessagesAgain(db)
         }
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: voteTables)
+            try db.execute(sql: changeTable)
+            try indexMessagesAgain(db)
+            try indexPicturesAgain(db)
+        }
         return migrator
     }
 
@@ -83,22 +89,56 @@ enum Schema {
         CREATE INDEX messageTime ON message (sortAt);
         """
 
+    /// `mappingVersion` is how the number's messages were last read as a whole; see `SourceReader`.
+    /// An album is only the frame around its pictures, which are messages of their own.
+    private static let voteTables = """
+        ALTER TABLE account ADD COLUMN mappingVersion INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE newReaction (
+            account TEXT NOT NULL, chatID TEXT NOT NULL, stanzaID TEXT NOT NULL, senderID TEXT NOT NULL,
+            isVote BOOLEAN NOT NULL DEFAULT 0, senderName TEXT, emoji TEXT NOT NULL, sentAt DOUBLE, seenAt DOUBLE NOT NULL,
+            PRIMARY KEY (account, chatID, stanzaID, senderID, isVote)
+        ) WITHOUT ROWID;
+        INSERT INTO newReaction (account, chatID, stanzaID, senderID, senderName, emoji, sentAt, seenAt)
+            SELECT account, chatID, stanzaID, senderID, senderName, emoji, sentAt, seenAt FROM reaction;
+        DROP TABLE reaction;
+        ALTER TABLE newReaction RENAME TO reaction;
+        DELETE FROM mediaAttempt WHERE messageID IN (SELECT id FROM message WHERE sourceType = 'album');
+        UPDATE message SET kind = 'system', hasMedia = 0, mimeType = NULL, fileName = NULL, byteCount = NULL, duration = NULL
+            WHERE sourceType = 'album' AND archivedPath IS NULL;
+        """
+
+    /// What happened to a message after it was archived, in the order it was noticed, for "what is new".
+    private static let changeTable = """
+        CREATE TABLE change (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, messageID INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+            isDeletion BOOLEAN NOT NULL
+        );
+        CREATE INDEX changeMessage ON change (messageID);
+        """
+
     private static let indexBatch = 2_000
 
-    /// The search spelling now folds Arabic and Persian digits, so what version 1 indexed is written again.
+    /// Version 2 folds Arabic and Persian digits; version 3 adds the word without "the" and numbers without commas.
     private static func indexMessagesAgain(_ db: Database) throws {
-        try db.execute(sql: "DELETE FROM messageSearch")
-        let insert = try db.makeStatement(sql: "INSERT INTO messageSearch (rowid, body) VALUES (?, ?)")
+        try indexAgain(db, "messageSearch", rows: "SELECT id, text, fileName FROM message")
+    }
+
+    private static func indexPicturesAgain(_ db: Database) throws {
+        try indexAgain(db, "mediaSearch", rows: "SELECT messageID AS id, text, NULL AS fileName FROM mediaText")
+    }
+
+    private static func indexAgain(_ db: Database, _ table: String, rows query: String) throws {
+        try db.execute(sql: "DELETE FROM \(table)")
+        let insert = try db.makeStatement(sql: "INSERT INTO \(table) (rowid, body) VALUES (?, ?)")
         var last: Int64 = 0
         while true {
             // A batch at a time, so that a large archive is never held in memory at once.
             let rows = try Row.fetchAll(
-                db, sql: "SELECT id, text, fileName FROM message WHERE id > ? ORDER BY id LIMIT ?",
-                arguments: [last, indexBatch])
+                db, sql: "SELECT * FROM (\(query)) WHERE id > ? ORDER BY id LIMIT ?", arguments: [last, indexBatch])
             guard let end = rows.last else { return }
             for row in rows {
                 let words = [row["text"] as String?, row["fileName"] as String?].compactMap { $0 }.joined(separator: "\n")
-                let body = SearchText.normalize(words)
+                let body = SearchText.indexed(words)
                 if !body.isEmpty { try insert.execute(arguments: [row["id"] as Int64, body]) }
             }
             last = end["id"]

@@ -37,13 +37,12 @@ function askchatsPage(operation, args, account) {
     if (typeof found.messageFromDbRow !== 'function') fail('missing', 'messageFromDbRow');
     return found;
   };
-  const reactionTable = () => {
-    const found = mod('WAWebSchemaReactions');
-    const getter = Object.keys(found).find(k => /^get.*Table$/.test(k));
+  const tableOf = found => {
+    const getter = Object.keys(found || {}).find(k => /^get.*Table$/.test(k));
     const table = getter && found[getter]();
-    if (typeof table?.all !== 'function') fail('missing', 'WAWebSchemaReactions table');
-    return table;
+    return typeof table?.all === 'function' ? table : null;
   };
+  const reactionTable = () => tableOf(mod('WAWebSchemaReactions')) || fail('missing', 'WAWebSchemaReactions table');
 
   const fields = {
     contact: r => ({id: w(r.id), phoneNumber: w(r.phoneNumber), name: r.name, verifiedName: r.verifiedName,
@@ -65,6 +64,10 @@ function askchatsPage(operation, args, account) {
     phones: [...String(v || '').matchAll(/^(?:item\d+\.)?TEL[^:\r\n]*:(.*)$/gm)].map(x => x[1].trim()) });
   const cards = m => m.type === 'vcard' ? [card(m.vcardFormattedName, m.body)]
     : m.type === 'multi_vcard' ? (m.vcardList || []).map(v => card(v.displayName, v.vcard)) : undefined;
+  // Who and what an event is about. The places in the list have a meaning, so gaps stay as empty text.
+  const params = v => Array.isArray(v)
+    ? v.slice(0, 300).map(x => (x && typeof x === 'object' ? x._serialized : x == null ? '' : text(String(x))) || '')
+    : undefined;
   const quoted = q => q ? (words(q) || text(q.caption) || '[' + q.type + ']') : undefined;
   const pick = (id, m) => ({
     id, type: m.type, subtype: m.subtype, t: m.t, from: w(m.from), author: w(m.author),
@@ -72,11 +75,41 @@ function askchatsPage(operation, args, account) {
     size: m.size, duration: m.duration, isGif: m.isGif || undefined,
     quotedId: m.quotedStanzaID, quotedText: quoted(m.quotedMsg), forwarded: m.isForwarded || undefined,
     starred: m.star || undefined, edited: m.latestEditMsgKey ? true : undefined,
-    pollName: m.pollName, pollOptions: m.pollOptions?.length ? m.pollOptions.map(x => x.name) : undefined,
+    recipients: m.recipients?.length ? m.recipients.map(w) : undefined, params: params(m.templateParams),
+    ephemeral: m.subtype ? m.ephemeralDuration : undefined, revokedBy: w(m.revokeSender),
+    title: text(m.interactiveHeader?.title), inviteGroup: text(m.inviteGrpName), comment: text(m.comment),
+    addedOption: text(m.pollAddedOption?.name), pollName: m.pollName, pollOptions: m.pollOptions?.length ? m.pollOptions.map(x => x.name) : undefined,
     lat: m.lat, lng: m.lng, loc: text(m.loc), url: m.matchedText || undefined, contacts: cards(m),
     callOutcome: m.callOutcome, callDuration: m.callDuration, isVideoCall: m.isVideoCall || undefined });
 
-  // A missing module counts as connected and idle: the caller then compares the newest message times.
+  // A vote names an option by its number in the poll, so the polls are read for the words. Polls are a small
+  // part of a chat: when WhatsApp has renamed this module, the rest is read all the same.
+  const votes = async () => {
+    const table = tableOf(optional('WAWebPollsVotesSchema'));
+    if (!table) return {rows: []};
+    const found = await table.all(), codec = serialiser();
+    const ids = [...new Set(found.map(v => w(v.parentMsgKey)))];
+    const polls = ids.length ? await messageTable().bulkGet(ids) : [], options = new Map();
+    await Promise.all(ids.map(async (id, i) => {
+      try {
+        const poll = await codec.messageFromDbRow(polls[i]);
+        options.set(id, new Map((poll.pollOptions || []).map(o => [o.localId, o.name])));
+      } catch (e) {}
+    }));
+    const rows = [];
+    for (const v of found) {
+      const chosen = v.selectedOptionLocalIds, msg = w(v.parentMsgKey);
+      const numbers = Array.from(chosen instanceof ArrayBuffer ? new Uint8Array(chosen) : chosen || []);
+      const choices = numbers.map(n => options.get(msg)?.get(n)).filter(Boolean);
+      // No numbers means the vote was taken back; numbers without words say nothing.
+      if (numbers.length && !choices.length) continue;
+      rows.push({msg, sender: w(v.sender), ts: v.senderTimestampMs, choices});
+    }
+    return {rows};
+  };
+
+  // `known` is false while the page still loads, or when WhatsApp has renamed the module: then nobody can say
+  // whether it is connected, and the caller compares the newest message times.
   const state = async () => {
     const socket = optional('WAWebSocketModel')?.Socket;
     const offline = optional('WAWebOfflineHandler')?.OfflineMessageHandler;
@@ -97,6 +130,7 @@ function askchatsPage(operation, args, account) {
       }
     } finally { db.close() }
     return {
+      known: typeof socket?.state === 'string',
       connected: typeof socket?.state === 'string' ? socket.state === 'CONNECTED' : true,
       syncing: socket?.hasSynced === false || ask('isResumeFromRestartComplete') === false ||
         ask('isResumeOnSocketDisconnectInProgress') === true || history,
@@ -183,6 +217,30 @@ function askchatsPage(operation, args, account) {
     return {data: base64(bytes), mimetype: m.mimetype};
   };
 
+  // Three at a time, as when a chat with pictures is scrolled. After 20 seconds no new one is started, so that
+  // the answer comes before the app stops waiting for it. The run marks the page: the app removes the mark when it
+  // stops waiting, and a newer run puts its own there, so two never download side by side.
+  const files = async ids => {
+    const rows = [], until = Date.now() + 20000;
+    const root = document.documentElement, mark = 'data-askc-files', run = Date.now() + '-' + Math.random();
+    const goesOn = () => root.getAttribute(mark) === run;
+    root.setAttribute(mark, run);
+    let next = 0;
+    const work = async () => {
+      while (next < ids.length) {
+        const i = next++;
+        if (!goesOn() || (i > 0 && Date.now() > until)) { rows[i] = {error: 'later'}; continue }
+        try { rows[i] = await file(ids[i]) } catch (e) {
+          // WhatsApp itself has changed: no file can be had, so none is to blame.
+          if (e.askc === 'missing') throw e;
+          rows[i] = {error: e.askc || 'failed', detail: String(e.what || e.name)};
+        }
+      }
+    };
+    try { await Promise.all([work(), work(), work()]) } finally { if (goesOn()) root.removeAttribute(mark) }
+    return {rows};
+  };
+
   const operations = {
     // Fails before anything is read if WhatsApp no longer has what the other operations use.
     preflight: async () => {
@@ -217,8 +275,9 @@ function askchatsPage(operation, args, account) {
     },
     reactions: async () => ({rows: (await reactionTable().all()).map(x => ({msg: w(x.parentMsgKey),
       emoji: x.reactionText || '', sender: w(x.senderUserJid), ts: x.timestamp}))}),
+    votes: async () => votes(),
     state: async () => state(),
-    file: async ({messageID}) => file(String(messageID))
+    files: async ({messageIDs}) => files(messageIDs.map(String))
   };
 
   return (async () => {

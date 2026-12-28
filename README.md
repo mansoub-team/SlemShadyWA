@@ -17,14 +17,18 @@ AskChats is a Mac app that keeps a copy of those chats on your own Mac, brings e
 
 ## What it does
 
-- **Finds your numbers.** It lists every browser on the Mac, every profile in it, and the WhatsApp Mac app.
+- **Finds your numbers.** It looks in your browsers and in the WhatsApp Mac app. Press **Add Number** to choose the numbers you want. The list shows the last digits of each number.
 - **Keeps each number the way you choose:** automatic, ask every time, or never.
-- **Gets the latest messages first.** It opens WhatsApp, waits until it has caught up with your phone, then reads.
+- **Gets the latest messages first.** It opens WhatsApp, waits until it has caught up with your phone, then saves the messages. A sync shows how much time is left. You can press **Stop**, or **Continue in Background** to keep working while it runs.
+- **Saves files.** Pictures, documents and voice messages are saved on your Mac, and you can play voice messages in the chat. Video is not saved unless you turn it on in **Settings > Sync**, under "Files to save".
+- **Keeps the details of a chat.** Joining or leaving a group and poll votes are written in plain words. An edited message keeps its earlier text.
 - **Finds payments.** It saves pictures, reads the words in them on your Mac, and lists InstaPay, Vodafone Cash and bank receipts. A screenshot is not proof that money arrived, so check your account.
 - **Lists customers** across numbers: who is new, who paid, who is waiting for a reply.
-- **Exports** to Excel, CSV and contact cards.
+- **Exports** to Excel, CSV and contact cards, and whole chats as text or HTML.
 - **Brings in old chats** that you export from WhatsApp on your phone.
 - **Keeps what WhatsApp deletes.** You can delete from the archive yourself, and undo it for 30 days.
+- **Finds Arabic words in more forms.** A search finds a word with or without "ال" (the), and with و, ف, ب, ل or ك joined to its start.
+- **Lets your agent go deeper.** The agent can read one message in full, ask what is new since a date, search one chat, and see which messages were edited or deleted in WhatsApp. It can also see what waits for your click.
 - **Updates itself** from this page's releases when it opens.
 
 AskChats only reads. It has no way to send a message, and it never marks chats as read.
@@ -56,9 +60,9 @@ Nobody can promise that it will not. WhatsApp [bans numbers linked to unofficial
 ## Connect your numbers
 
 1. In your browser, open [web.whatsapp.com](https://web.whatsapp.com) and link the number from your phone. For more numbers, use one browser profile for each.
-2. Open AskChats. It shows the numbers it found. Press **Set Up Chrome** if it asks.
+2. Open AskChats. It lists the numbers it found. If a number is missing, press **Add Number**. Press **Set Up Chrome** if it asks.
 3. Turn on the numbers to keep up to date, and press **Start**.
-4. In **Settings > Agents**, connect your agent.
+4. In **Settings > Agents**, connect your agent: Claude Code, Codex, Cursor or Claude Desktop.
 
 **Set Up Chrome** closes and reopens Chrome to turn on its "Allow JavaScript from Apple Events" setting. Other apps that you allow to control Chrome could use that setting too. You can undo it in **Settings > Browsers**.
 
@@ -66,7 +70,7 @@ Nobody can promise that it will not. WhatsApp [bans numbers linked to unofficial
 
 - The archive stays in `~/Library/Application Support/AskChats/`. It is not encrypted, so turn on FileVault.
 - **What your agent reads goes to the company that runs it**, such as Anthropic or OpenAI. Nothing else leaves the Mac. The app itself contacts only GitHub, for updates.
-- An agent can read, search, export and sync the numbers you allowed. Deleting chats and making a number automatic wait for your click in the app.
+- An agent can read, search, export and sync the numbers you allowed. It can set a number to ask every time or never. Deleting chats and making a number automatic wait for your click in the app.
 - Sync only numbers that are yours or that you have permission to copy, and follow the privacy rules that apply to your customers' messages.
 
 ## For developers
@@ -75,7 +79,7 @@ Nobody can promise that it will not. WhatsApp [bans numbers linked to unofficial
 ./scripts/test.sh          # tests
 ./scripts/build-app.sh     # dist/AskChats.app
 open -n dist/AskChats.app --args --demo   # invented chats, touches nothing real
-AskChats.app/Contents/Helpers/askchats help   # the same tools as commands
+AskChats.app/Contents/Helpers/askchats help   # the same tools as commands; help <command> for one
 ```
 
 You need Swift 6.2, which comes with recent Xcode Command Line Tools. [docs/DESIGN.md](docs/DESIGN.md) explains the parts and the rules the code must keep.

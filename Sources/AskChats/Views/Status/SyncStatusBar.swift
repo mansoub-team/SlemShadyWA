@@ -11,7 +11,6 @@ struct SyncStatusBar: View {
             }
             if let activity = model.sync.activity {
                 line { progress(activity) }
-                    .accessibilityElement(children: .combine)
             }
         }
     }
@@ -42,13 +41,21 @@ struct SyncStatusBar: View {
     }
 
     @ViewBuilder private func progress(_ activity: SyncCenter.Activity) -> some View {
-        ProgressView().controlSize(.small).accessibilityHidden(true)
-        Text(model.name(activity.account)).fontWeight(.medium).lineLimit(1)
-        Text(Strings.Sync.step(activity.step))
-            .foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-        Spacer(minLength: Theme.Spacing.m)
-        if let part = activity.step?.fraction {
-            ProgressView(value: part).frame(width: Theme.Size.statusProgress)
+        HStack(spacing: Theme.Spacing.s) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(model.name(activity.account)).fontWeight(.medium).lineLimit(1)
+            Text(Strings.Sync.step(activity.step))
+                .foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            Spacer(minLength: Theme.Spacing.m)
+            if let seconds = activity.timeLeft.seconds {
+                Text(Strings.Sync.timeLeft(seconds)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let part = activity.step?.fraction {
+                ProgressView(value: part).frame(width: Theme.Size.statusProgress)
+            }
         }
+        .accessibilityElement(children: .combine)
+        .help(Strings.Sync.advice(activity.step))
+        Button(Strings.Backup.stop) { model.sync.stop() }.controlSize(.small)
     }
 }

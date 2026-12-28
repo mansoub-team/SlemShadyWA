@@ -9,7 +9,9 @@ public enum ExportCell: Codable, Sendable, Hashable {
     case empty
 
     static func optional(_ text: String?) -> Self { text.nonEmpty.map(Self.text) ?? .empty }
-    static func optional(phone: String?) -> Self { phone.nonEmpty.map { .phone("+" + $0) } ?? .empty }
+    static func optional(phone: String?) -> Self {
+        phone.nonEmpty.map { .phone($0.hasPrefix("+") ? $0 : "+" + $0) } ?? .empty
+    }
     static func optional(_ date: Date?) -> Self { date.map(Self.date) ?? .empty }
 }
 

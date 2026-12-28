@@ -54,6 +54,44 @@ enum ArchiveQueries {
         return Chat(id: id, kind: kind, name: name, isArchived: row?["isArchived"] ?? false)
     }
 
+    /// Loads reactions for a batch of messages in one chat in a single query, avoiding N+1 queries on every page.
+    static func archivedBatch(
+        _ db: Database, account: String, chatID: String, rows: [Row], names: inout NameDirectory
+    ) throws -> [ArchivedMessage] {
+        guard !rows.isEmpty else { return [] }
+        let items: [(rowID: Int64, message: Message)] = try rows.map { row in
+            var message = StoredMessage(row: row).message
+            if message.senderName == nil, let sender = message.senderID {
+                message.senderName = try names.senderName(account: account, id: sender)
+            }
+            return (row["id"], message)
+        }
+        let stanzaIDs = Array(Set(items.map(\.message.key.stanzaID)))
+        var reactionsByStanza: [String: [Reaction]] = [:]
+        // SQLite variable limit is generous, chunk at 500 to stay well under any limit.
+        for start in stride(from: 0, to: stanzaIDs.count, by: 500) {
+            let chunk = Array(stanzaIDs[start..<min(start + 500, stanzaIDs.count)])
+            let marks = databaseQuestionMarks(count: chunk.count)
+            var args: StatementArguments = [account, chatID]
+            args += StatementArguments(chunk)
+            let reactionRows = try Row.fetchAll(db, sql: """
+                SELECT stanzaID, senderID, senderName, emoji, sentAt, isVote FROM reaction
+                WHERE account = ? AND chatID = ? AND stanzaID IN (\(marks)) AND emoji <> ''
+                ORDER BY sentAt, senderID
+                """, arguments: args)
+            for reaction in reactionRows {
+                let stanzaID: String = reaction["stanzaID"]
+                let sender: String = reaction["senderID"]
+                var name: String? = reaction["senderName"]
+                if name == nil { name = try names.senderName(account: account, id: sender) }
+                reactionsByStanza[stanzaID, default: []].append(Reaction(
+                    message: MessageKey(chatID: chatID, stanzaID: stanzaID), senderID: sender, senderName: name,
+                    emoji: reaction["emoji"], sentAt: Date(stored: reaction["sentAt"]), isVote: reaction["isVote"]))
+            }
+        }
+        return items.map { ArchivedMessage(rowID: $0.rowID, message: $0.message, reactions: reactionsByStanza[$0.message.key.stanzaID] ?? []) }
+    }
+
     /// Adds reactions and fills in sender names the source did not give.
     static func archived(_ db: Database, row: Row, names: inout NameDirectory) throws -> ArchivedMessage {
         let account: String = row["account"]
@@ -62,7 +100,7 @@ enum ArchiveQueries {
             message.senderName = try names.senderName(account: account, id: sender)
         }
         let statement = try db.cachedStatement(sql: """
-            SELECT senderID, senderName, emoji, sentAt FROM reaction
+            SELECT senderID, senderName, emoji, sentAt, isVote FROM reaction
             WHERE account = ? AND chatID = ? AND stanzaID = ? AND emoji <> '' ORDER BY sentAt, senderID
             """)
         let rows = try Row.fetchAll(statement, arguments: [account, message.key.chatID, message.key.stanzaID])
@@ -72,7 +110,7 @@ enum ArchiveQueries {
             if name == nil { name = try names.senderName(account: account, id: sender) }
             return Reaction(
                 message: message.key, senderID: sender, senderName: name, emoji: reaction["emoji"],
-                sentAt: Date(stored: reaction["sentAt"]))
+                sentAt: Date(stored: reaction["sentAt"]), isVote: reaction["isVote"])
         }
         return ArchivedMessage(rowID: row["id"], message: message, reactions: reactions)
     }

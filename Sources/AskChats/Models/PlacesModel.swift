@@ -49,6 +49,11 @@ final class PlacesModel {
 
     var places: [Place] { groups.flatMap(\.places) }
 
+    /// WhatsApps whose number cannot be read until one step is done.
+    var needingStep: [Place] {
+        places.filter { $0.hasWhatsApp && $0.account == nil && nextStep(for: $0).isSetup }
+    }
+
     func place(_ id: String) -> Place? {
         // Safari's id gains the number once a tab shows it.
         places.first { $0.id == id } ?? places.first { id.hasPrefix($0.source.bundleID + "/") && $0.kind == .safari }

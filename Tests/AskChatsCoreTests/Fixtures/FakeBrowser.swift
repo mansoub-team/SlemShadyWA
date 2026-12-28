@@ -7,15 +7,19 @@ actor FakeBrowser: AppleScriptRunner {
     private var pages: [(id: String, context: JSContext)] = []
     private(set) var calls: [String] = []
     private(set) var replies: [String] = []
+    enum Start: Hashable { case address, code }
+    /// How each question was put into the page.
+    private(set) var starts: [Start] = []
     private var failure: AppleScriptError?
     private var swallowNavigation = false
 
     /// Adds a tab signed in as `number`, holding the given stores.
     func addTab(_ id: String, number: String, messages: sending [[String: Any]] = [], contacts: sending [[String: Any]] = [],
                 chats: sending [[String: Any]] = [], groups: sending [[String: Any]] = [],
-                reactions: sending [[String: Any]] = []) throws {
+                reactions: sending [[String: Any]] = [], votes: sending [[String: Any]]? = []) throws {
         try addTab(id, script: FakeWhatsAppPage.script(
-            number: number, messages: messages, contacts: contacts, chats: chats, groups: groups, reactions: reactions))
+            number: number, messages: messages, contacts: contacts, chats: chats, groups: groups, reactions: reactions,
+            votes: votes))
     }
 
     /// Adds a tab showing the page `script` sets up.
@@ -50,13 +54,20 @@ actor FakeBrowser: AppleScriptRunner {
             let reply = evaluate(arguments[1], inTab: arguments[0])
             replies.append(reply)
             return reply
-        case "askcnavigate":
-            let url = arguments[1]
-            guard url.hasPrefix("javascript:"), let code = String(url.dropFirst(11)).removingPercentEncoding else {
-                return "ASKC_NO_TAB"
+        case "askcask":
+            let start = arguments[1]
+            if !start.isEmpty {
+                // Chrome gets a `javascript:` address, Safari the code itself.
+                let isAddress = start.hasPrefix("javascript:")
+                guard let code = isAddress ? String(start.dropFirst(11)).removingPercentEncoding : start else {
+                    return "ASKC_NO_TAB"
+                }
+                starts.append(isAddress ? .address : .code)
+                if !swallowNavigation { _ = evaluate(code, inTab: arguments[0]) }
             }
-            if !swallowNavigation { _ = evaluate(code, inTab: arguments[0]) }
-            return "sent"
+            let reply = evaluate(arguments[2], inTab: arguments[0])
+            replies.append(reply)
+            return reply.isEmpty ? "ASKC_NO_ANSWER" : reply
         default: return "ASKC_NO_TAB"
         }
     }

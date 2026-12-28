@@ -70,6 +70,7 @@ struct MergeWriter {
         if let previous = outcome.previousText {
             let isOlder = seenAt < existing.versionAt
             addedHistory = try addEdit(rowID, text: previous.text, at: previous.replacedAt, unlessKnown: isOlder)
+            if !isOlder { try noteChange(rowID, isDeletion: false) }
         }
         if outcome.merged != existing {
             let marks = databaseQuestionMarks(count: StoredMessage.columnCount)
@@ -79,11 +80,22 @@ struct MergeWriter {
                 .execute(arguments: arguments)
             if outcome.merged.searchBody != existing.searchBody { try index(rowID, body: outcome.merged.searchBody) }
         }
-        if outcome.newlyDeleted { return MergeResult(keptAfterDeletion: 1) }
+        if outcome.newlyDeleted {
+            try noteChange(rowID, isDeletion: true)
+            return MergeResult(keptAfterDeletion: 1)
+        }
         // Takes back the count from the earlier batch, so the run's total stays right.
-        if outcome.restored { return MergeResult(keptAfterDeletion: -1) }
+        if outcome.restored {
+            try db.cachedStatement(sql: "DELETE FROM change WHERE messageID = ? AND isDeletion").execute(arguments: [rowID])
+            return MergeResult(keptAfterDeletion: -1)
+        }
         let changed = addedHistory || outcome.merged.message != existing.message
         return MergeResult(updated: changed ? 1 : 0)
+    }
+
+    private func noteChange(_ rowID: Int64, isDeletion: Bool) throws {
+        try db.cachedStatement(sql: "INSERT INTO change (messageID, isDeletion) VALUES (?, ?)")
+            .execute(arguments: [rowID, isDeletion])
     }
 
     func index(_ rowID: Int64, body: String) throws {

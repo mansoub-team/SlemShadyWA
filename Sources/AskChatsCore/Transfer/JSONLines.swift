@@ -1,9 +1,12 @@
 import Foundation
 
-/// Writes one JSON value per line without holding the file in memory.
+/// Writes one JSON value per line without holding the file in memory, buffering writes to cut syscalls.
 final class LineWriter {
+    private static let bufferLimit = 256 * 1024
+
     private let handle: FileHandle
     private let encoder = TransferCoding.encoder()
+    private var buffer = Data()
     private(set) var count = 0
 
     init(url: URL) throws {
@@ -11,22 +14,35 @@ final class LineWriter {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
         }
         handle = try FileHandle(forWritingTo: url)
+        buffer.reserveCapacity(Self.bufferLimit + 4096)
     }
 
     func write(_ value: some Encodable) throws {
         try autoreleasepool {
-            var data = try encoder.encode(value)
-            data.append(0x0A)
-            try handle.write(contentsOf: data)
+            let data = try encoder.encode(value)
+            buffer.append(data)
+            buffer.append(0x0A)
+            if buffer.count >= Self.bufferLimit {
+                try flush()
+            }
         }
         count += 1
     }
 
-    func close() throws { try handle.close() }
+    private func flush() throws {
+        guard !buffer.isEmpty else { return }
+        try handle.write(contentsOf: buffer)
+        buffer.removeAll(keepingCapacity: true)
+    }
+
+    func close() throws {
+        try flush()
+        try handle.close()
+    }
 }
 
 enum LineReader {
-    private static let chunkSize = 64 * 1024
+    private static let chunkSize = 256 * 1024
     private static let maximumLineSize = 16 * 1024 * 1024
 
     /// Calls `body` with each line and its number, starting at 1.

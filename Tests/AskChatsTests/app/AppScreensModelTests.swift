@@ -35,7 +35,8 @@ private let warehouse = DemoNumbers.warehouse
     @Test func syncNowShowsTheMissingStepInsteadOfAConfirmation() async {
         let model = await demoModel()
         await model.syncNow(DemoNumbers.sales)
-        #expect(model.backup.request == nil && model.selectedPlace?.id == DemoMac.firefoxSales)
+        #expect(model.backup.request == nil && model.stepPlace?.id == DemoMac.firefoxSales)
+        #expect(model.sheet?.id == "add number")
     }
 
     @Test func switchingANumberOffDropsItsOpenQuestions() async {
@@ -48,7 +49,7 @@ private let warehouse = DemoNumbers.warehouse
 
     @Test func namedNumbersComeFirst() async {
         let model = await demoModel()
-        #expect(model.numbers == [shop, DemoNumbers.oldOffers, warehouse, DemoNumbers.newLine, DemoNumbers.sales])
+        #expect(model.numbers == [shop, DemoNumbers.oldOffers, warehouse])
     }
 
     @Test func aScanAskedForDuringAScanIsWaitedFor() async {
@@ -59,9 +60,10 @@ private let warehouse = DemoNumbers.warehouse
         await first
     }
 
-    @Test func numbersFoundOnTheMacAreListedBeforeTheyWereEverSynced() async {
+    @Test func numbersFoundOnTheMacAreNotListedUntilTheyAreAdded() async {
         let model = await demoModel()
-        #expect(model.numbers.contains(DemoNumbers.sales))
+        #expect(!model.numbers.contains(DemoNumbers.sales))
+        #expect(model.numbersToAdd.contains(DemoNumbers.sales))
         #expect(model.state(of: DemoNumbers.sales).text == "Never synced")
         #expect(model.placeNeedingSetup(DemoNumbers.sales)?.id == DemoMac.firefoxSales)
         #expect(model.placeNeedingSetup(shop) == nil)
@@ -82,11 +84,12 @@ private let warehouse = DemoNumbers.warehouse
     @Test func firstRunIsShownOnceAndOnlyTurnsOnWhatWasChosen() async {
         let model = await demoModel(.firstRun)
         #expect(model.showsFirstRun)
-        #expect(model.numbers.count == 4)
+        #expect(model.numbers.isEmpty && model.numbersToAdd.count == 4)
         await model.finishFirstRun(automatic: [shop])
         #expect(!model.showsFirstRun)
-        #expect(model.mode(shop) == .automatic && model.mode(warehouse) == .ask)
+        #expect(model.numbers == [shop] && model.mode(shop) == .automatic)
         #expect(model.sync.progress[shop] != nil && model.sync.progress[warehouse] == nil)
+        #expect(model.numbersToAdd.contains(warehouse))
     }
 
     @Test func anArchiveWithChatsHasNoFirstRun() async {

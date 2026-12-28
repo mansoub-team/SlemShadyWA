@@ -144,7 +144,7 @@ extension Strings {
         static let found = "Numbers found on this Mac"
         static let automatic = "Keep up to date automatically"
         static let steps = "One step needed"
-        static let none = "No WhatsApp number found yet. Set one up under On this Mac after you press Start."
+        static let none = "No WhatsApp number found yet. After you press Start, use Add Number to look again."
         static let start = "Start"
     }
 }

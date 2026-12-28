@@ -47,9 +47,10 @@ extension Strings {
             case .openingWhatsApp: "opening WhatsApp"
             case .waitingForWhatsApp: "waiting for WhatsApp"
             case .receivingMessages: "receiving messages"
+            case .checkingForMore: "checking for more"
             case .readingMessages(let done, let total): "\(count(done)) of \(count(total))"
             case .savingFiles(let done, let total): "files \(count(done)) of \(count(total))"
-            case .readingPictures(let done): "reading pictures (\(count(done)))"
+            case .readingPictures(let done, let total): "pictures \(count(done)) of \(count(total))"
             }
             return "Syncing · \(part)"
         }

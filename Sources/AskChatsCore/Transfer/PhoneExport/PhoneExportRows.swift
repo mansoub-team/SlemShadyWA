@@ -25,18 +25,20 @@ struct ExportRow {
     var archivedPath: String?
     var sourceType: String
     var senderName: String?
+    var isEdited: Bool
 
     var isImported: Bool { stanzaID.hasPrefix(ImportedMessage.stanzaPrefix) }
     var isOmitted: Bool { isImported && sourceType.hasSuffix("-omitted") }
 
     static let columns = """
         id, stanzaID, sortAt, isFromMe, kind, sourceType, text, hasMedia, byteCount, fileName, archivedPath, \
-        isDeletedAtSource, removalID, senderName
+        isDeletedAtSource, removalID, senderName, isEdited
         """
 
     init(row: Row) {
         rowID = row["id"]
         senderName = row["senderName"]
+        isEdited = row["isEdited"]
         stanzaID = row["stanzaID"]
         hasMedia = row["hasMedia"]
         archivedPath = row["archivedPath"]
@@ -68,14 +70,52 @@ extension ArchiveStore {
         }
     }
 
-    /// Gives an imported "file left out" message the file a later export brought.
+    /// Applies many media fills in one transaction so large imports do not commit per file.
+    func phoneExportApplyFills(_ fills: [(rowID: Int64, message: Message, path: String, replaces: Bool)]) throws -> Int {
+        guard !fills.isEmpty else { return 0 }
+        return try database.write { db in
+            var updated = 0
+            for fill in fills {
+                if fill.replaces {
+                    var text = fill.message.text
+                    if text == nil,
+                       let old = try String.fetchOne(db, sql: "SELECT text FROM message WHERE id = ? AND removalID IS NULL", arguments: [fill.rowID]) {
+                        let caption = old.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n")
+                        if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = caption }
+                    }
+                    try db.execute(sql: """
+                        UPDATE message SET kind = ?, sourceType = ?, text = ?, hasMedia = 1, mimeType = ?, fileName = ?,
+                            byteCount = ?, archivedPath = ? WHERE id = ? AND removalID IS NULL
+                        """, arguments: [
+                            fill.message.kind.rawValue, fill.message.sourceType, text, fill.message.media?.mimeType,
+                            fill.message.media?.fileName, fill.message.media?.byteCount, fill.path, fill.rowID,
+                        ])
+                    try db.execute(sql: "DELETE FROM mediaAttempt WHERE messageID = ?", arguments: [fill.rowID])
+                    try PhoneExportSQL.index(db, rowID: fill.rowID)
+                    updated += 1
+                } else {
+                    try db.execute(sql: "UPDATE message SET archivedPath = ? WHERE id = ? AND removalID IS NULL", arguments: [fill.path, fill.rowID])
+                    try db.execute(sql: "DELETE FROM mediaAttempt WHERE messageID = ?", arguments: [fill.rowID])
+                }
+            }
+            return updated
+        }
+    }
+
+    /// Gives an imported "file left out" message the file a later export brought, keeping any existing caption.
     func phoneExportFill(_ rowID: Int64, with message: Message) throws {
         try database.write { db in
+            var text = message.text
+            if text == nil,
+               let old = try String.fetchOne(db, sql: "SELECT text FROM message WHERE id = ? AND removalID IS NULL", arguments: [rowID]) {
+                let caption = old.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n")
+                if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = caption }
+            }
             try db.execute(sql: """
                 UPDATE message SET kind = ?, sourceType = ?, text = ?, hasMedia = 1, mimeType = ?, fileName = ?,
                     byteCount = ?, archivedPath = ? WHERE id = ? AND removalID IS NULL
                 """, arguments: [
-                    message.kind.rawValue, message.sourceType, message.text, message.media?.mimeType,
+                    message.kind.rawValue, message.sourceType, text, message.media?.mimeType,
                     message.media?.fileName, message.media?.byteCount, message.media?.archivedPath, rowID,
                 ])
             try db.execute(sql: "DELETE FROM mediaAttempt WHERE messageID = ?", arguments: [rowID])
@@ -105,7 +145,7 @@ enum PhoneExportSQL {
         else { return }
         let words = [row["text"] as String?, row["fileName"] as String?].compactMap { $0 }.joined(separator: "\n")
         try db.execute(sql: "DELETE FROM messageSearch WHERE rowid = ?", arguments: [rowID])
-        let body = SearchText.normalize(words)
+        let body = SearchText.indexed(words)
         guard !body.isEmpty else { return }
         try db.execute(sql: "INSERT INTO messageSearch (rowid, body) VALUES (?, ?)", arguments: [rowID, body])
     }
@@ -121,14 +161,16 @@ enum PhoneExportSQL {
                 AND EXISTS (SELECT 1 FROM message WHERE id = :copy AND archivedPath IS NOT NULL)
             """, arguments: ["copy": copy, "kept": kept])
         if db.changesCount > 0 { try db.execute(sql: "DELETE FROM mediaAttempt WHERE messageID = ?", arguments: [kept]) }
-        // Words the other source did not record, as for some notes and places.
+        // Words the other source did not record, as for some notes, places, and synced deleted stubs.
         try db.execute(sql: """
             UPDATE message SET text = (SELECT text FROM message WHERE id = :copy)
-            WHERE id = :kept AND text IS NULL AND kind IN ('system', 'contact', 'location', 'call')
+            WHERE id = :kept AND text IS NULL AND kind IN ('system', 'contact', 'location', 'call', 'deleted')
             """, arguments: ["copy": copy, "kept": kept])
         try moveSearchRow(db, "mediaSearch", from: copy, to: kept)
         try db.execute(sql: "UPDATE OR IGNORE mediaText SET messageID = ? WHERE messageID = ?", arguments: [kept, copy])
-        try db.execute(sql: "UPDATE edit SET messageID = ? WHERE messageID = ?", arguments: [kept, copy])
+        for table in ["edit", "change"] {
+            try db.execute(sql: "UPDATE \(table) SET messageID = ? WHERE messageID = ?", arguments: [kept, copy])
+        }
         for table in ["messageSearch", "mediaSearch"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE rowid = ?", arguments: [copy])
         }

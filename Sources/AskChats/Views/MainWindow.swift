@@ -50,10 +50,16 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let place = model.selectedPlace {
-            PlaceDetailView(model: model, place: place)
-        } else if let conversation = model.conversation {
-            ConversationView(model: conversation).id(ObjectIdentifier(conversation))
+        if let conversation = model.conversation {
+            ConversationView(model: conversation, media: model.environment.voiceMedia).id(ObjectIdentifier(conversation))
+        } else if model.hasLoaded && model.numbers.isEmpty {
+            ContentUnavailableView {
+                Label(Strings.AddNumber.emptyTitle, systemImage: "plus.bubble")
+            } description: {
+                Text(Strings.AddNumber.emptyHelp)
+            } actions: {
+                Button(Strings.AddNumber.button) { model.openAddNumber() }
+            }
         } else {
             ContentUnavailableView(
                 Strings.Empty.chooseChatTitle, systemImage: "bubble.left.and.bubble.right",
@@ -66,6 +72,7 @@ struct MainWindow: View {
         case .sync(let request): BackupSheet(model: model, request: request)
         case .delete(let deletion): DeleteSheet(model: model, deletion: deletion)
         case .phoneImport: ImportSheet(model: model)
+        case .addNumber: AddNumberSheet(model: model)
         case .question(let question): QuestionSheet(model: model, question: question).id(question)
         }
     }

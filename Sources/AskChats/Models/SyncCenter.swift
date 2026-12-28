@@ -9,6 +9,7 @@ final class SyncCenter {
         var account: AccountID
         var source: String
         var step: SyncStep?
+        var timeLeft = TimeLeft()
     }
 
     private(set) var activity: Activity?
@@ -17,6 +18,7 @@ final class SyncCenter {
     /// Oldest first. The window shows them one after another.
     private(set) var questions: [AppQuestion] = []
 
+    /// Reloads the lists: after a sync, and as soon as its messages are stored, while files still arrive.
     @ObservationIgnored var onFinish: () async -> Void = {}
     /// Supplies fresh numbers and sources before a plan is made.
     @ObservationIgnored var lookAround: () async -> (accounts: [AccountSummary], sources: [DetectedSource]) = { ([], []) }
@@ -24,13 +26,20 @@ final class SyncCenter {
     private let runner: any SyncRunning
     private let client: ArchiveClient
     private let preferences: Preferences
+    private let now: () -> Date
+    /// The runs asked for and not finished, in order, by number.
+    private var jobs: [AccountID: [Task<SyncReport, any Error>]] = [:]
     private var last: Task<Void, Never>?
     private var running = 0
 
-    init(runner: any SyncRunning, client: ArchiveClient, preferences: Preferences = .memory()) {
+    init(
+        runner: any SyncRunning, client: ArchiveClient, preferences: Preferences = .memory(),
+        now: @escaping () -> Date = { .now }
+    ) {
         self.runner = runner
         self.client = client
         self.preferences = preferences
+        self.now = now
     }
 
     /// An update or quit should wait while this is true.
@@ -47,7 +56,7 @@ final class SyncCenter {
         let previous = last
         running += 1
         progress[account] = .waiting
-        let job = Task { () throws -> SyncReport in
+        let job: Task<SyncReport, any Error> = Task { () throws -> SyncReport in
             try await Self.wait(for: previous)
             try Task.checkCancellation()
             preferences.noteAttempt(account)
@@ -63,7 +72,11 @@ final class SyncCenter {
             _ = await previous?.value
             _ = try? await job.value
         }
-        let result = await withTaskCancellationHandler { await job.result } onCancel: { job.cancel() }
+        jobs[account, default: []].append(job)
+        var result = await withTaskCancellationHandler { await job.result } onCancel: { job.cancel() }
+        jobs[account]?.removeAll { $0 == job }
+        // Stopping can surface as any error of the step it interrupts.
+        if case .failure = result, job.isCancelled { result = .failure(CancellationError()) }
         running -= 1
         switch result {
         case .success(let report): progress[account] = .done(report)
@@ -74,6 +87,12 @@ final class SyncCenter {
         }
         await onFinish()
         return try result.get()
+    }
+
+    /// Ends the sync that is running. What it stored so far stays.
+    func stop() {
+        guard let account = activity?.account else { return }
+        jobs[account]?.first?.cancel()
     }
 
     /// Returns when `previous` is done, or throws as soon as this task is cancelled.
@@ -92,16 +111,18 @@ final class SyncCenter {
     private func follow(_ step: SyncStep, _ onStep: @MainActor (SyncStep) -> Void) {
         guard let current = activity else { return }
         activity?.step = step
+        activity?.timeLeft.follow(step, at: now())
         progress[current.account] = .running(step)
         onStep(step)
+        if step.hasMessages, current.step?.hasMessages != true { Task { await onFinish() } }
     }
 
     /// Starts what may start, asks what must be asked, and returns at once.
     @discardableResult
     func sync(_ accounts: [AccountID]?, trigger: SyncPlan.Trigger) async -> SyncAnswer {
         let (known, sources) = await lookAround()
-        let all = known.map(\.id) + sources.compactMap(\.account).filter { found in !known.contains { $0.id == found } }
-        let wanted = (accounts ?? all).uniqued()
+        // "Everything" means the numbers the user added, not every number that happens to be on this Mac.
+        let wanted = (accounts ?? known.map(\.id)).uniqued()
         for account in wanted where !isActive(account) {
             let summary = known.first { $0.id == account }
             let plan = SyncPlan.decide(

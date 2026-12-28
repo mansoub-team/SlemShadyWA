@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// Why a file was left where it is although WhatsApp has it.
-struct MediaTooLarge: Error, LocalizedError {
+struct MediaTooLarge: Error, Equatable, LocalizedError {
     var errorDescription: String? { "This file is larger than 100 MB, so it was not copied. Open it in WhatsApp." }
 }
 

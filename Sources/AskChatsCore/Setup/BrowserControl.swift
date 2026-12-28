@@ -19,9 +19,7 @@ public struct SystemBrowserControl: BrowserControl {
     public func isRunning(_ bundleID: String) async -> Bool { ScanEnvironment.runningApplicationCheck(bundleID) }
 
     public func askToQuit(_ bundleID: String) async {
-        for application in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
-            application.terminate()
-        }
+        for application in RunningApplications.all(bundleID) { application.terminate() }
     }
 
     public func reopen(_ bundleID: String) async throws {

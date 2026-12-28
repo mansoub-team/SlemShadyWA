@@ -42,10 +42,13 @@ private actor Opened: WhatsAppOpening {
         id: "firefox/a", kind: .firefox, appName: "Firefox", bundleID: "org.mozilla.firefox", profileName: "Sales",
         account: accountA, readiness: .ready)
 
-    private func runner(_ store: ArchiveStore, _ reader: OneChatReader, _ opened: Opened, _ scratch: Scratch) -> SyncRunner {
+    private func runner(
+        _ store: ArchiveStore, _ reader: OneChatReader, _ opened: Opened, _ scratch: Scratch,
+        settings: SyncSettings = SyncSettings()
+    ) -> SyncRunner {
         let clock = Clock()
         return SyncRunner(
-            store: store, media: MediaFolder(root: scratch.path("media")),
+            store: store, media: MediaFolder(root: scratch.path("media")), settings: { settings },
             freshener: Freshener(opener: opened, now: { clock.now }, sleep: { clock.advance($0) }),
             recognizer: FixedWords(), makeReader: { _ in reader })
     }
@@ -57,6 +60,43 @@ private actor Opened: WhatsAppOpening {
         #expect(report.isUpToDate && report.newestMessageAt == day(1) && report.notes.isEmpty)
         #expect(report.source == "Firefox · Sales")
         #expect(try store.search("instapay", account: accountA, limit: 5).count == 1)
+    }
+
+    @Test func everythingThatNeedsWhatsAppComesBeforeThePictures() async throws {
+        let steps = StepList(), reader = OneChatReader(live: accountA)
+        _ = try await runner(try memoryStore(), reader, Opened(), try Scratch())
+            .run(source, approval: BackupApproval(userApproved: accountA)) { await steps.add($0) }
+        // The last count of pictures is passed on without holding up the sync.
+        while await steps.all.last != .readingPictures(done: 1, total: 1) { await Task.yield() }
+        let all = await steps.all
+        #expect(all.contains(.checkingForMore))
+        let end = all.firstIndex { !$0.needsWhatsApp } ?? 0
+        #expect(all[end...].allSatisfy { !$0.needsWhatsApp })
+        let stored = all.firstIndex { $0.hasMessages } ?? 0
+        #expect(end > stored && stored > 0)
+        #expect(all[..<stored].allSatisfy { !$0.hasMessages } && all[stored...].allSatisfy(\.hasMessages))
+    }
+
+    @Test func filesNotAskedForYetAreNotCalledMissing() async throws {
+        let store = try memoryStore(), reader = OneChatReader(live: accountA)
+        let settings = SyncSettings(pace: MediaPace(files: 0))
+        let report = try await runner(store, reader, Opened(), try Scratch(), settings: settings)
+            .run(source, approval: BackupApproval(userApproved: accountA))
+        #expect(report.filesSaved == 0 && report.filesMissing == 0 && report.filesWaiting == 1)
+    }
+
+    @Test func aStopWhileFilesAreSavedEndsTheSyncAndKeepsTheMessages() async throws {
+        let store = try memoryStore(), reader = OneChatReader(live: accountA), scratch = try Scratch(), steps = StepList()
+        let runner = runner(store, reader, Opened(), scratch)
+        await #expect(throws: CancellationError.self) {
+            try await runner.run(source, approval: BackupApproval(userApproved: accountA)) { step in
+                await steps.add(step)
+                if case .savingFiles = step { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        #expect(try store.accounts().first?.messageCount == 2)
+        #expect(await !reader.asked.contains("file"))
+        #expect(await steps.all.allSatisfy(\.needsWhatsApp), "Pictures are not read after a stop.")
     }
 
     @Test func aNumberThatIsOffIsNotEvenOpened() async throws {
@@ -77,6 +117,11 @@ private actor Opened: WhatsAppOpening {
         }
         #expect(await reader.asked.isEmpty)
     }
+}
+
+private actor StepList {
+    private(set) var all: [SyncStep] = []
+    func add(_ step: SyncStep) { all.append(step) }
 }
 
 /// Time that passes only when somebody sleeps.

@@ -19,6 +19,11 @@ private func source(account number: String) -> DetectedSource {
                    account: account(number), readiness: .ready)
 }
 
+private actor Calls {
+    private(set) var all: [String] = []
+    func add(_ call: String) { all.append(call) }
+}
+
 @Suite struct FirefoxBridgeTests {
     @Test func matchesPagesByNumberAcrossProfilesAndTabs() async throws {
         let bridge = FirefoxBridge()
@@ -87,6 +92,31 @@ private func source(account number: String) -> DetectedSource {
         let page = try #require(await bridge.page(of: gone, account: number))
         await #expect(throws: SourceError.notReady(.needsWhatsAppTab)) { try await page.call(.state) }
         await connection.close()
+    }
+
+    @Test func aStoppedDownloadIsAlsoStoppedInThePage() async throws {
+        let (app, helper) = try firefoxSocketPair()
+        let asked = Calls()
+        let extensionSide = LinkConnection(helper) { _, params in
+            await asked.add((params["operation"]?.text ?? "") + " \(params["arguments"]?["messageIDs"]?.list?.count ?? -1)")
+            try await Task.sleep(for: .seconds(60))
+            return .null
+        }
+        let appSide = LinkConnection(app)
+        extensionSide.start()
+        appSide.start()
+        let page = FirefoxPage(
+            connection: appSide, tab: 1, account: try #require(account(me)), timeout: .seconds(30), listTimeout: .seconds(1))
+        for (operation, name) in [(PageOperation.state, "state -1"), (.files(messageIDs: ["a", "b"]), "files 2")] {
+            let call = Task { try await page.call(operation) }
+            #expect(await firefoxEventually { await asked.all.last == name })
+            call.cancel()
+            await #expect(throws: CancellationError.self) { try await call.value }
+        }
+        #expect(await firefoxEventually { await asked.all.count == 3 })
+        #expect(await asked.all == ["state -1", "files 2", "files 0"], "Only a download has something to stop.")
+        await appSide.close()
+        await extensionSide.close()
     }
 
     @Test func aFirefoxCallerMayOnlySayHello() async throws {

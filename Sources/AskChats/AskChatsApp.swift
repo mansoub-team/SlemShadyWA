@@ -77,6 +77,11 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(model?.canSyncNow != true)
+            Button(Strings.AddNumber.button) {
+                router.openMain()
+                model?.openAddNumber()
+            }
+            .disabled(model == nil)
             Button(Strings.Import.menu) {
                 router.openMain()
                 model?.importFromPhone()

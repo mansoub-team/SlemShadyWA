@@ -1,14 +1,8 @@
 extension Strings {
-    /// Browsers, their profiles and the apps on this Mac, and the step each needs.
+    /// The step a browser or app on this Mac needs before its WhatsApp can be read.
     enum Setup {
-        static let noWhatsAppHere = "No WhatsApp here"
-        static let noNumberYet = "No number yet"
         static let needsStep = "Needs one step"
         static let ready = "Ready to sync"
-        static let number = "Number"
-        static let profile = "Profile"
-        static let app = "App"
-        static let lastSync = "Last sync"
         static let nextStep = "Next step"
         static let checkAgain = "Check Again"
         static let allowAccess = "Allow Access…"

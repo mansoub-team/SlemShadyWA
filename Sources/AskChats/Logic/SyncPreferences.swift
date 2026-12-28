@@ -1,11 +1,11 @@
 import AskChatsCore
 import Foundation
 
-/// Which files a sync saves. Pictures and documents by default; voice and video would fill the disk.
+/// Which files a sync saves. Everything but video by default, which would fill the disk.
 enum FileChoice: String, CaseIterable, Sendable {
     case pictures, documents, voice, video
 
-    static let standard: Set<FileChoice> = [.pictures, .documents]
+    static let standard: Set<FileChoice> = [.pictures, .documents, .voice]
 
     var kinds: Set<MessageKind> {
         switch self {

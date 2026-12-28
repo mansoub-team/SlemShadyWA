@@ -61,8 +61,8 @@ private let chrome = BrowserApp(name: "Google Chrome", bundleID: chromeID, engin
     }
 
     @Test func scriptsNameTheBrowserAndNeverLaunchIt() {
-        for source in [BrowserScripts.listTabs(chrome), BrowserScripts.evaluate(chrome), BrowserScripts.navigate(chrome),
-                       BrowserScripts.listTabs(.safari), BrowserScripts.evaluate(.safari)] {
+        for source in [BrowserScripts.listTabs(chrome), BrowserScripts.evaluate(chrome), BrowserScripts.ask(chrome),
+                       BrowserScripts.listTabs(.safari), BrowserScripts.evaluate(.safari), BrowserScripts.ask(.safari)] {
             #expect(source.contains("is not running then return"))
             #expect(source.contains("https://web.whatsapp.com/"))
         }

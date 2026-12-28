@@ -45,7 +45,7 @@ private func repository(_ path: String) -> String { firefoxRepository.appendingP
         let operations: [PageOperation] = [
             .preflight, .records(.contact, after: nil, count: 4000), .records(.chat, after: "k", count: 4000),
             .records(.groupMetadata, after: nil, count: 1), .messageIDs(after: nil, count: 4000),
-            .messages(ids: ["false_\(friend)_A"]), .reactions, .state, .file(messageID: "false_\(friend)_A"),
+            .messages(ids: ["false_\(friend)_A"]), .reactions, .votes, .state, .files(messageIDs: ["false_\(friend)_A"]),
         ]
         let requests = operations.enumerated().map { index, operation in
             LinkMessage(id: index, method: "call", params: .object([

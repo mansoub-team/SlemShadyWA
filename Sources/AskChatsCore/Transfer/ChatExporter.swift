@@ -29,7 +29,18 @@ public enum ChatExporter {
 
         let handle = try FileHandle(forWritingTo: partial)
         defer { try? handle.close() }
-        func append(_ text: String) throws { try handle.write(contentsOf: Data(text.utf8)) }
+        let bufferLimit = 256 * 1024
+        var buffer = Data()
+        buffer.reserveCapacity(bufferLimit + 4096)
+        func flush() throws {
+            guard !buffer.isEmpty else { return }
+            try handle.write(contentsOf: buffer)
+            buffer.removeAll(keepingCapacity: true)
+        }
+        func append(_ text: String) throws {
+            buffer.append(contentsOf: text.utf8)
+            if buffer.count >= bufferLimit { try flush() }
+        }
 
         try store.database.read { db in
             var names = NameDirectory(db: db)
@@ -38,6 +49,7 @@ public enum ChatExporter {
             try forEachMessage(db, account: account, chatID: chatID, names: &names) { try append(format.entry($0, in: chat)) }
             try append(format.footer)
         }
+        try flush()
         try handle.close()
         if files.fileExists(atPath: url.path) {
             _ = try files.replaceItemAt(url, withItemAt: partial)
@@ -50,6 +62,25 @@ public enum ChatExporter {
         _ db: Database, account: AccountID, chatID: String, names: inout NameDirectory,
         _ body: (ArchivedMessage) throws -> Void
     ) throws {
+        // Load all reactions for the chat in one query instead of querying per message.
+        var reactionsByStanza: [String: [Reaction]] = [:]
+        let reactionCursor = try Row.fetchCursor(
+            db,
+            sql: """
+                SELECT stanzaID, senderID, senderName, emoji, sentAt, isVote FROM reaction
+                WHERE account = ? AND chatID = ? AND emoji <> '' ORDER BY sentAt, senderID
+                """,
+            arguments: [account.rawValue, chatID])
+        while let reaction = try reactionCursor.next() {
+            let stanzaID: String = reaction["stanzaID"]
+            let sender: String = reaction["senderID"]
+            var name: String? = reaction["senderName"]
+            if name == nil { name = try names.senderName(account: account.rawValue, id: sender) }
+            reactionsByStanza[stanzaID, default: []].append(Reaction(
+                message: MessageKey(chatID: chatID, stanzaID: stanzaID), senderID: sender, senderName: name,
+                emoji: reaction["emoji"], sentAt: Date(stored: reaction["sentAt"]), isVote: reaction["isVote"]))
+        }
+
         let cursor = try Row.fetchCursor(
             db,
             sql: """
@@ -58,7 +89,12 @@ public enum ChatExporter {
                 """,
             arguments: [account.rawValue, chatID])
         while let row = try cursor.next() {
-            try body(try ArchiveQueries.archived(db, row: row, names: &names))
+            var message = StoredMessage(row: row).message
+            if message.senderName == nil, let sender = message.senderID {
+                message.senderName = try names.senderName(account: account.rawValue, id: sender)
+            }
+            let reactions = reactionsByStanza[message.key.stanzaID] ?? []
+            try body(ArchivedMessage(rowID: row["id"], message: message, reactions: reactions))
         }
     }
 }

@@ -85,7 +85,7 @@ final class AgentLink {
     }
 
     private var status: AppStatus {
-        let numbers = model.knownAccounts.map { account in
+        let numbers = model.numbers.map { account in
             let summary = model.summary(account)
             return NumberStatus(
                 account: account, label: summary?.label, mode: summary?.mode ?? .ask, chats: summary?.chatCount ?? 0,
@@ -93,9 +93,19 @@ final class AgentLink {
                 sources: model.sources.filter { $0.account == account }.map(SourceStatus.init))
         }
         return AppStatus(
-            version: version, numbers: numbers,
+            version: version, numbers: numbers, numbersToAdd: model.numbersToAdd.count,
             unknownSources: model.sources.filter { $0.account == nil }.map(SourceStatus.init),
-            openQuestions: model.sync.questions.count)
+            openQuestions: model.sync.questions.count, waiting: model.sync.questions.map(WaitingQuestion.init))
+    }
+}
+
+extension WaitingQuestion {
+    init(_ question: AppQuestion) {
+        switch question {
+        case .sync(let account): self.init(account: account, kind: .sync)
+        case .automatic(let account): self.init(account: account, kind: .automatic)
+        case .remove(let request, let preview): self.init(account: request.account, kind: .removal, messages: preview.messages)
+        }
     }
 }
 

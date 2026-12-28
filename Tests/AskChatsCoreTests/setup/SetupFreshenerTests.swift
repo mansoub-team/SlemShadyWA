@@ -28,9 +28,9 @@ private func run(
         reader.state = { _ in state() }
         let (result, steps) = try await run(reader, opener: opener)
         #expect(result == Freshness(newestMessageAt: day(1), isUpToDate: true, openedWhatsApp: false))
-        #expect(steps == [.waitingForWhatsApp, .upToDate(newest: day(1))])
+        #expect(steps == [.checkingForMore, .upToDate(newest: day(1))])
         #expect(await opener.opened == 0)
-        #expect(reader.clock.elapsed == 10)
+        #expect(reader.clock.elapsed == 5)
     }
 
     @Test func opensThenWaitsUntilNothingNewArrives() async throws {
@@ -44,10 +44,10 @@ private func run(
         let (result, steps) = try await run(reader, opener: opener)
         #expect(result == Freshness(newestMessageAt: day(30), isUpToDate: true, openedWhatsApp: true))
         #expect(steps == [
-            .openingWhatsApp, .waitingForWhatsApp, .receivingMessages, .waitingForWhatsApp, .upToDate(newest: day(30)),
+            .openingWhatsApp, .waitingForWhatsApp, .receivingMessages, .checkingForMore, .upToDate(newest: day(30)),
         ])
         #expect(await opener.opened == 1)
-        #expect(reader.clock.elapsed == 40)
+        #expect(reader.clock.elapsed == 35)
     }
 
     @Test func givesAJustOpenedAppTimeToStartReceiving() async throws {
@@ -58,7 +58,28 @@ private func run(
         let (result, steps) = try await run(reader, source: source, opener: opener)
         #expect(result.isUpToDate && result.openedWhatsApp)
         #expect(steps.first == .openingWhatsApp)
-        #expect(reader.clock.elapsed == 20)
+        #expect(reader.clock.elapsed == 12)
+    }
+
+    @Test func aPageThatIsStillLoadingIsNotTakenForAnIdleOne() async throws {
+        var reader = SetupFakeReader()
+        reader.state = { time in
+            time < 8 ? SyncState(isConnected: true, isSyncing: false, newestMessageAt: day(1), isConfirmed: false) : state()
+        }
+        let (result, steps) = try await run(reader)
+        #expect(result.isUpToDate && result.isConfirmed)
+        #expect(steps == [.waitingForWhatsApp, .checkingForMore, .upToDate(newest: day(1))])
+        #expect(reader.clock.elapsed == 13)
+    }
+
+    @Test func aPageThatNeverSaysWhetherItIsConnectedIsReadAnyway() async throws {
+        var reader = SetupFakeReader()
+        reader.state = { _ in
+            SyncState(isConnected: true, isSyncing: false, newestMessageAt: day(1), isConfirmed: false)
+        }
+        let (result, _) = try await run(reader)
+        #expect(!result.isUpToDate && !result.isConfirmed)
+        #expect(reader.clock.elapsed < 45)
     }
 
     @Test func aTimeOutSaysHowRecentTheDataIsAndIsNotAnError() async throws {
@@ -73,7 +94,7 @@ private func run(
         var reader = SetupFakeReader()
         reader.account = { _ in throw SourceError.accountUnreadable }
         await #expect(throws: FreshenError.signedOut(appName: "Test Browser")) { try await run(reader) }
-        #expect(reader.clock.elapsed == 46)
+        #expect(reader.clock.elapsed == 45)
         #expect(FreshenError.signedOut(appName: "Safari").localizedDescription.contains("Linked devices"))
     }
 

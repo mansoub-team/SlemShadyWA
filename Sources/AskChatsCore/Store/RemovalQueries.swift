@@ -63,7 +63,7 @@ enum RemovalQueries {
             freed.formUnion(try String.fetchAll(
                 db, sql: "SELECT DISTINCT archivedPath FROM message WHERE removalID = ? AND archivedPath IS NOT NULL", arguments: [id]))
             for table in ["messageSearch", "mediaSearch"] { try db.execute(sql: "DELETE FROM \(table) WHERE rowid IN \(these)") }
-            for table in ["edit", "mediaText", "mediaAttempt"] { try db.execute(sql: "DELETE FROM \(table) WHERE messageID IN \(these)") }
+            for table in ["edit", "change", "mediaText", "mediaAttempt"] { try db.execute(sql: "DELETE FROM \(table) WHERE messageID IN \(these)") }
             try db.execute(sql: """
                 DELETE FROM reaction WHERE (account, chatID, stanzaID) IN
                     (SELECT account, chatID, stanzaID FROM message WHERE removalID = \(id))

@@ -17,15 +17,32 @@ struct FirefoxPage: WhatsAppPage {
     }
 
     func call(_ operation: PageOperation) async throws -> JSONObject {
-        let params = JSONValue.object([
-            "tab": .number(Double(tab)), "account": .string(account.rawValue),
-            "operation": .string(operation.name), "arguments": operation.arguments,
-        ])
-        let result = try await translating { try await connection.request("call", params, timeout: timeout) }
+        let result: JSONValue
+        do {
+            result = try await translating {
+                try await connection.request("call", parameters(of: operation), timeout: timeout)
+            }
+        } catch {
+            if operation.downloads { stopDownloads() }
+            throw error
+        }
         guard let reply = result["reply"]?.text else {
             throw SourceError.unexpectedData("the page's answer was not readable")
         }
         return try PageAnswer.object(from: reply, account: account)
+    }
+
+    private func parameters(of operation: PageOperation) -> JSONValue {
+        .object([
+            "tab": .number(Double(tab)), "account": .string(account.rawValue),
+            "operation": .string(operation.name), "arguments": operation.arguments,
+        ])
+    }
+
+    /// An empty list takes over from the run nobody waits for any more, so the page fetches no further file.
+    /// In a task of its own, because the one that ends here may have been cancelled.
+    private func stopDownloads() {
+        Task { _ = try? await connection.request("call", parameters(of: .files(messageIDs: [])), timeout: listTimeout) }
     }
 
     /// The extension's word for a tab that is gone.

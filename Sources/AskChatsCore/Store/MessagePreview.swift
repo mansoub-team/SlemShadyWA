@@ -28,7 +28,8 @@ enum MessagePreview {
         case .call: "Call"
         case .system: "System message"
         case .deleted: "Deleted message"
-        case .text, .unknown: "Message"
+        case .text: "Message"
+        case .unknown: "Message that cannot be shown here"
         }
     }
 }

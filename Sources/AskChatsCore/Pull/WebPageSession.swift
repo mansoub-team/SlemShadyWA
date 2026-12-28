@@ -8,8 +8,8 @@ public struct WebPullSettings: Sendable {
     /// The most characters of an answer read from a tab at once.
     public var replyPiece: Int
 
-    public init(chunk: Int = 800, listPage: Int = 4000, pollInterval: Duration = .milliseconds(300),
-                timeout: Duration = .seconds(120), replyPiece: Int = 1_000_000) {
+    public init(chunk: Int = 2000, listPage: Int = 4000, pollInterval: Duration = .milliseconds(300),
+                timeout: Duration = .seconds(120), replyPiece: Int = 4_000_000) {
         self.chunk = chunk; self.listPage = listPage
         self.pollInterval = pollInterval; self.timeout = timeout
         self.replyPiece = replyPiece
@@ -29,12 +29,12 @@ struct WebPageSession: WhatsAppPage {
         // A new name each time, so an answer to an earlier call can never be taken for this one.
         let attribute = "data-askc-" + String(UInt64.random(in: .min ... .max), radix: 16)
         let code = try WebPayload.wrapped(operation, attribute: attribute, account: account)
-        let remove = try WebPayload.remove(attribute: attribute)
+        // Nobody waits for the files any more after a stop or a timeout, so the page must not go on fetching them.
+        let remove = try WebPayload.remove(
+            attributes: operation.downloads ? [WebPayload.downloading, attribute] : [attribute])
         do {
-            try await tabs.runInPage(code, tab: tab)
-            let reply = try await answer(in: attribute)
-            _ = try await tabs.evaluate(remove, inTab: tab)
-            return try PageAnswer.object(from: reply, account: account)
+            // The page forgets the answer as its last piece is read.
+            return try PageAnswer.object(from: try await answer(to: code, in: attribute), account: account)
         } catch {
             _ = try? await tabs.evaluate(remove, inTab: tab)
             throw error
@@ -47,16 +47,25 @@ struct WebPageSession: WhatsAppPage {
         var text: String
     }
 
-    private func answer(in attribute: String) async throws -> String {
+    private func answer(to code: String, in attribute: String) async throws -> String {
         let clock = ContinuousClock()
         let deadline = clock.now + settings.timeout
+        let read = try WebPayload.read(attribute: attribute, from: 0, size: settings.replyPiece)
+        var question: String? = code
         while clock.now < deadline {
-            try await Task.sleep(for: settings.pollInterval)
-            guard let first = try await piece(of: attribute, from: 0) else { continue }
+            try Task.checkCancellation()
+            let reply = try await tabs.ask(question, thenRead: read, tab: tab)
+            question = nil
+            guard let reply, let first = try Self.piece(reply) else {
+                try await Task.sleep(for: settings.pollInterval)
+                continue
+            }
             var text = first.text, end = first.end
             while end < first.total {
                 try Task.checkCancellation()
-                guard let next = try await piece(of: attribute, from: end), next.total == first.total, next.end > end
+                let more = try WebPayload.read(attribute: attribute, from: end, size: settings.replyPiece)
+                guard let next = try Self.piece(try await tabs.evaluate(more, inTab: tab)),
+                      next.total == first.total, next.end > end
                 else { throw SourceError.scriptFailed("WhatsApp's answer was cut off") }
                 text += next.text
                 end = next.end
@@ -66,9 +75,7 @@ struct WebPageSession: WhatsAppPage {
         throw SourceError.scriptFailed("WhatsApp did not answer in time")
     }
 
-    private func piece(of attribute: String, from offset: Int) async throws -> Piece? {
-        let code = try WebPayload.read(attribute: attribute, from: offset, size: settings.replyPiece)
-        let reply = try await tabs.evaluate(code, inTab: tab)
+    private static func piece(_ reply: String) throws -> Piece? {
         if reply.isEmpty { return nil }
         // Split by bytes: the text may begin with a mark that would join the space before it.
         let parts = reply.utf8.split(separator: UInt8(ascii: " "), maxSplits: 2, omittingEmptySubsequences: false)

@@ -69,7 +69,7 @@ extension StoredMessage {
 
     /// What the search index holds for this message.
     var searchBody: String {
-        SearchText.normalize([message.text, message.media?.fileName].compactMap { $0 }.joined(separator: "\n"))
+        SearchText.indexed([message.text, message.media?.fileName].compactMap { $0 }.joined(separator: "\n"))
     }
 }
 

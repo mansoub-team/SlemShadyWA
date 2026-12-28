@@ -114,6 +114,16 @@ private actor SlowRunner: SyncRunning {
         #expect(sync.questions.isEmpty)
     }
 
+    @Test func everythingMeansTheNumbersTheUserAdded() async throws {
+        let runner = SlowRunner()
+        let (sync, store) = try centre(runner, modes: [(sales, .automatic)])
+        sync.lookAround = { ((try? store.accounts()) ?? [], [source(sales), source(coaching)]) }
+        #expect(await sync.sync(nil, trigger: .agent).numbers.map(\.account) == [sales])
+        try await settle(sync)
+        #expect(sync.questions.isEmpty)
+        #expect(await runner.started == [sales])
+    }
+
     @Test func aNumberSwitchedOffWhileItWaitsIsNotRead() async throws {
         let runner = SlowRunner()
         let (sync, store) = try centre(runner, modes: [(sales, .automatic), (coaching, .automatic)])
@@ -174,6 +184,9 @@ private actor SlowRunner: SyncRunning {
     @Test func statusCarriesModesAndSources() async throws {
         let (link, _, _) = try link(.never)
         let status = try await link.answer("status", .null).decoded(as: AppStatus.self)
-        #expect(status.numbers.first { $0.account == sales }?.mode == .never)
+        #expect(status.numbers.map(\.account) == [sales] && status.numbers.first?.mode == .never)
+        // Of the others found on this Mac an agent learns how many there are, not which.
+        let more = try #require(status.numbersToAdd)
+        #expect(more > 0)
     }
 }

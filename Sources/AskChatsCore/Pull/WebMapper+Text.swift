@@ -7,7 +7,21 @@ extension WebMapper {
         case .contact: contactCard(row)
         // A media body is a thumbnail; the words are in the caption.
         case _ where kind.isMedia: row.string("caption")
-        default: row.string("body") ?? row.string("caption")
+        default: special(row) ?? row.string("body") ?? row.string("caption")
+        }
+    }
+
+    /// Messages made of parts: a business message with a headline, an invitation, an answer to a form.
+    private static func special(_ row: JSONObject) -> String? {
+        switch row.string("type") {
+        case "groups_v4_invite":
+            ["Group invitation: \(row.string("inviteGroup") ?? "a group")", row.string("comment")]
+                .compactMap { $0 }.joined(separator: "\n")
+        case "interactive":
+            [row.string("title"), row.string("body") ?? row.string("caption")]
+                .compactMap { $0 }.joined(separator: "\n").nonEmpty
+        case "interactive_response": row.string("body") ?? "Answered a form"
+        default: nil
         }
     }
 

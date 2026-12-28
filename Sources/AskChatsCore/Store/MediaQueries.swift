@@ -43,10 +43,18 @@ enum MediaQueries {
             """, arguments: [id, date.timeIntervalSinceReferenceDate, reason])
     }
 
+    private static let unreadPictures = """
+        FROM message LEFT JOIN mediaText ON mediaText.messageID = message.id
+        WHERE kind = 'image' AND archivedPath IS NOT NULL AND removalID IS NULL AND mediaText.messageID IS NULL
+        """
+
+    static func unreadCount(_ db: Database) throws -> Int {
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) \(unreadPictures)") ?? 0
+    }
+
     static func unread(_ db: Database, limit: Int) throws -> [PictureToRead] {
         try Row.fetchAll(db, sql: """
-            SELECT message.id, archivedPath FROM message LEFT JOIN mediaText ON mediaText.messageID = message.id
-            WHERE kind = 'image' AND archivedPath IS NOT NULL AND removalID IS NULL AND mediaText.messageID IS NULL
+            SELECT message.id, archivedPath \(unreadPictures)
             ORDER BY sortAt DESC, message.id DESC LIMIT ?
             """, arguments: [max(limit, 0)]).map { PictureToRead(id: $0["id"], path: $0["archivedPath"]) }
     }
@@ -57,7 +65,7 @@ enum MediaQueries {
             sql: "INSERT OR REPLACE INTO mediaText (messageID, text, readAt) VALUES (?, ?, ?)",
             arguments: [id, text, date.timeIntervalSinceReferenceDate])
         try db.execute(sql: "DELETE FROM mediaSearch WHERE rowid = ?", arguments: [id])
-        let body = SearchText.normalize(text)
+        let body = SearchText.indexed(text)
         guard !body.isEmpty else { return }
         try db.execute(sql: "INSERT INTO mediaSearch (rowid, body) VALUES (?, ?)", arguments: [id, body])
     }

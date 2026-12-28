@@ -67,11 +67,19 @@ public protocol SourceReader: Sendable {
     func syncState() async throws -> SyncState
     /// The file of one message. Throws `fileUnavailable` when WhatsApp no longer has it.
     func file(for request: MediaRequest) async throws -> MediaFile
+    /// The files of several messages, in the same order. May return fewer than asked for, never none.
+    func files(for requests: [MediaRequest]) async throws -> [FileOutcome]
+    /// Bytes. Larger files are not asked for.
+    var largestFile: Int { get }
+    /// Goes up when the reader learns to say more about a message. The next sync then reads all messages again, once.
+    var mappingVersion: Int { get }
 }
 
 extension SourceReader {
     public func syncState() async throws -> SyncState { SyncState(isConnected: true, isSyncing: false, newestMessageAt: nil) }
     public func file(for request: MediaRequest) async throws -> MediaFile { throw SourceError.fileUnavailable }
+    public var largestFile: Int { 100 * 1024 * 1024 }
+    public var mappingVersion: Int { 0 }
 }
 
 public struct SyncState: Sendable, Equatable {

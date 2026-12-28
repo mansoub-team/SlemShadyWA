@@ -91,7 +91,7 @@ struct ReactionsView: View {
         var names: [String: [String]] = [:]
         for reaction in reactions where !reaction.emoji.isEmpty {
             if names[reaction.emoji] == nil { order.append(reaction.emoji) }
-            names[reaction.emoji, default: []].append(reaction.senderName ?? reaction.senderID)
+            names[reaction.emoji, default: []].append(reaction.senderName ?? Strings.Chat.you)
         }
         return order.map { ($0, names[$0] ?? []) }
     }

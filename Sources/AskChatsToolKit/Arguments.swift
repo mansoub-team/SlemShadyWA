@@ -40,10 +40,11 @@ public struct Arguments: Sendable {
         throw ToolError.usage("\(key) must be a whole number.")
     }
 
-    /// Kept inside `range`; asking for more than the most gives the most.
+    /// Asking for more than the most gives the most, and the answer says that there is more.
     func count(_ key: String, default fallback: Int, in range: ClosedRange<Int>) throws -> Int {
         guard let value = try integer(key) else { return fallback }
-        return Int(clamping: min(max(value, Int64(range.lowerBound)), Int64(range.upperBound)))
+        guard value >= range.lowerBound else { throw ToolError.usage("\(key) must be at least \(range.lowerBound).") }
+        return Int(clamping: min(value, Int64(range.upperBound)))
     }
 
     var offset: Int { get throws { try count("offset", default: 0, in: 0...1_000_000) } }

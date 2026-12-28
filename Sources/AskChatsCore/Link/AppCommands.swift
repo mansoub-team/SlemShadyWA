@@ -39,16 +39,38 @@ public struct NumberStatus: Codable, Hashable, Sendable {
     }
 }
 
+/// A question the app shows the user. An agent may see that it waits, never answer it.
+public struct WaitingQuestion: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case sync, automatic, removal
+    }
+    public var account: AccountID
+    public var kind: Kind
+    /// How many messages a removal would delete.
+    public var messages: Int?
+    public init(account: AccountID, kind: Kind, messages: Int? = nil) {
+        self.account = account; self.kind = kind; self.messages = messages
+    }
+}
+
 public struct AppStatus: Codable, Hashable, Sendable {
     public var version: String
     public var numbers: [NumberStatus]
+    /// How many more numbers are on this Mac. Which ones they are is for the user, until they add them.
+    public var numbersToAdd: Int?
     /// Places where WhatsApp was found but the number could not be read.
     public var unknownSources: [SourceStatus]
     /// Questions waiting for the user's click in the app.
     public var openQuestions: Int
+    /// What they are. An older app does not say.
+    public var waiting: [WaitingQuestion]?
 
-    public init(version: String, numbers: [NumberStatus], unknownSources: [SourceStatus], openQuestions: Int) {
-        self.version = version; self.numbers = numbers; self.unknownSources = unknownSources; self.openQuestions = openQuestions
+    public init(
+        version: String, numbers: [NumberStatus], numbersToAdd: Int? = nil, unknownSources: [SourceStatus], openQuestions: Int,
+        waiting: [WaitingQuestion]? = nil
+    ) {
+        self.version = version; self.numbers = numbers; self.numbersToAdd = numbersToAdd
+        self.unknownSources = unknownSources; self.openQuestions = openQuestions; self.waiting = waiting
     }
 }
 

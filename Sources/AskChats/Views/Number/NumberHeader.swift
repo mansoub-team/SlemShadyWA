@@ -59,7 +59,7 @@ struct NumberHeader: View {
     @ViewBuilder private var action: some View {
         if let place = model.placeNeedingSetup(account) {
             Button(title(for: model.places.nextStep(for: place), place)) {
-                Task { await model.select(.place(place.id)) }
+                model.openAddNumber(setUp: place, then: account)
             }
             .buttonStyle(.borderedProminent)
         } else {

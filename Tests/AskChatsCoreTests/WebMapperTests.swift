@@ -46,6 +46,8 @@ private func message(_ fields: [String: Any], id: String = "false_201000000002@c
         ("multi_vcard", .contact), ("location", .location), ("live_location", .location), ("poll_creation", .poll),
         ("call_log", .call), ("revoked", .deleted), ("gp2", .system), ("e2e_notification", .system),
         ("notification_template", .system), ("protocol", .system), ("something_new", .unknown),
+        ("album", .system), ("pinned_message", .system), ("message_history_notice", .system), ("ciphertext", .unknown),
+        ("poll_add_option_decrypted", .system), ("groups_v4_invite", .text), ("interactive", .text),
     ])
     func mapsTypes(type: String, kind: MessageKind) throws {
         let mapped = try #require(message(["type": type]))
@@ -103,6 +105,8 @@ private func message(_ fields: [String: Any], id: String = "false_201000000002@c
     @Test func revokedAndEdited() throws {
         let revoked = try #require(message(["type": "revoked", "body": "left over"]))
         #expect(revoked.isDeletedAtSource && revoked.text == nil && revoked.kind == .deleted)
+        let byAdmin = try #require(message(["type": "revoked", "subtype": "admin", "revokedBy": "\(friend)@c.us"]))
+        #expect(byAdmin.isDeletedAtSource && byAdmin.text == "Deleted by an admin (Friend)")
         let edited = try #require(message(["type": "chat", "body": "v2", "edited": true]))
         #expect(edited.isEdited)
     }

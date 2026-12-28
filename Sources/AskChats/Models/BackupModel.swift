@@ -29,14 +29,19 @@ final class BackupModel {
 
     private let sync: SyncCenter
     private var task: Task<Void, Never>?
+    /// What the running sync is about, also while its sheet is put away.
+    private var running: BackupRequest?
 
     init(sync: SyncCenter) {
         self.sync = sync
     }
 
-    /// Shows the confirmation. A running backup stays in front.
+    /// Shows the confirmation. A sync that is still running is shown instead.
     func ask(_ new: BackupRequest) {
-        guard !stage.isRunning else { return }
+        guard !stage.isRunning else {
+            request = request ?? running
+            return
+        }
         stage = .confirm
         request = new
     }
@@ -45,20 +50,35 @@ final class BackupModel {
     func start(approval: BackupApproval) {
         guard stage == .confirm, let request, approval.account == request.account else { return }
         stage = .running(nil)
+        running = request
         task = Task {
             do {
-                stage = .finished(try await sync.run(
+                let report = try await sync.run(
                     request.source, account: approval.account,
                     approve: { BackupApproval(userApproved: approval.account) },
-                    onStep: { [weak self] step in self?.update(step) }))
+                    onStep: { [weak self] step in self?.update(step) })
+                end(.finished(report), showsHidden: false)
             } catch {
-                stage = .failed(FailureAdvice(Task.isCancelled ? CancellationError() : error))
+                end(.failed(FailureAdvice(error)), showsHidden: !(error is CancellationError))
             }
         }
     }
 
     func stop() {
         task?.cancel()
+    }
+
+    /// Puts the sheet away while the sync goes on. The bar at the bottom of the window shows how far it is.
+    func hide() {
+        if stage.isRunning { request = nil }
+    }
+
+    /// Someone who put the sheet away hears only about a failure.
+    private func end(_ result: BackupStage, showsHidden: Bool) {
+        let isHidden = request == nil
+        stage = isHidden && !showsHidden ? .confirm : result
+        if isHidden, showsHidden { request = running }
+        running = nil
     }
 
     func close() {

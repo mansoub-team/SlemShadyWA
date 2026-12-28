@@ -30,18 +30,21 @@ extension MergeWriter {
         }
         for index in batch.messages.indices {
             let id = batch.messages[index].value.key.chatID, target = try phones.chatID(id)
-            guard target != id else { continue }
-            batch.messages[index].value.key.chatID = target
-            if batch.messages[index].value.senderID == id { batch.messages[index].value.senderID = target }
+            if target != id { batch.messages[index].value.key.chatID = target }
+            if let sender = batch.messages[index].value.senderID {
+                let mapped = try phones.chatID(sender)
+                if mapped != sender { batch.messages[index].value.senderID = mapped }
+            }
         }
         for index in batch.edits.indices {
             batch.edits[index].key.chatID = try phones.chatID(batch.edits[index].key.chatID)
         }
         for index in batch.reactions.indices {
             let id = batch.reactions[index].value.message.chatID, target = try phones.chatID(id)
-            guard target != id else { continue }
-            batch.reactions[index].value.message.chatID = target
-            if batch.reactions[index].value.senderID == id { batch.reactions[index].value.senderID = target }
+            if target != id { batch.reactions[index].value.message.chatID = target }
+            let sender = batch.reactions[index].value.senderID
+            let mapped = try phones.chatID(sender)
+            if mapped != sender { batch.reactions[index].value.senderID = mapped }
         }
         return batch
     }

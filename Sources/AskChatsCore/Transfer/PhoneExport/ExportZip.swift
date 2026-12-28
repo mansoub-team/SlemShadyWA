@@ -22,6 +22,29 @@ struct ExportZip: Sendable {
         entries = try Self.directory(data, limits: limits)
     }
 
+    /// Reads one entry directly into memory, checking size and CRC32 without touching the disk.
+    func readData(_ entry: Entry) throws -> Data {
+        let start = try Self.dataStart(data, entry)
+        let source = data[start..<start + entry.compressedSize]
+        var result = Data()
+        result.reserveCapacity(entry.size)
+        var checksum = crc32(0, nil, 0)
+        func append(_ chunk: Data) throws {
+            guard result.count + chunk.count <= entry.size else { throw PhoneExportError.damaged }
+            checksum = chunk.withUnsafeBytes { crc32(checksum, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count)) }
+            result.append(chunk)
+        }
+        switch entry.method {
+        case 0: try Self.chunks(source) { try append($0) }
+        case 8: try Self.inflate(source, append)
+        default: throw PhoneExportError.damaged
+        }
+        guard result.count == entry.size, UInt32(truncatingIfNeeded: checksum) == entry.checksum else {
+            throw PhoneExportError.damaged
+        }
+        return result
+    }
+
     /// Writes one entry to a new file, never more than the size the zip declared for it.
     func extract(_ entry: Entry, to destination: URL) throws {
         let start = try Self.dataStart(data, entry)

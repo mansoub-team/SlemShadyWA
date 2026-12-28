@@ -11,15 +11,15 @@ struct FirstRunView: View {
             header
             Form {
                 Section(Strings.FirstRun.found) {
-                    if model.numbers.isEmpty {
+                    if model.numbersToAdd.isEmpty {
                         Text(model.hasScanned ? Strings.FirstRun.none : Strings.Sidebar.looking)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(model.numbers, id: \.self, content: number)
+                    ForEach(model.numbersToAdd, id: \.self, content: number)
                 }
-                if !unnamed.isEmpty {
+                if !model.places.needingStep.isEmpty {
                     Section(Strings.FirstRun.steps) {
-                        ForEach(unnamed) { place in
+                        ForEach(model.places.needingStep) { place in
                             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                                 Text(place.fullTitle).font(.headline)
                                 PlaceStepView(model: model, place: place)
@@ -75,27 +75,17 @@ struct FirstRunView: View {
     @ViewBuilder private func number(_ account: AccountID) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             Toggle(isOn: isAutomatic(account)) {
-                Text(PhoneFormat.isolated(account)).font(.headline).monospacedDigit()
-                Text(foundIn(account)).font(.callout).foregroundStyle(.secondary)
-                Text(Strings.FirstRun.automatic).font(.callout)
+                Text(NumberEnding.text(account))
+                    .font(.headline)
+                    .monospacedDigit()
+                    .accessibilityLabel(NumberEnding.spoken(account))
+                Text(Strings.FirstRun.automatic).font(.callout).foregroundStyle(.secondary)
             }
             if let place = model.placeNeedingSetup(account) {
                 Divider()
                 PlaceStepView(model: model, place: place)
             }
         }
-    }
-
-    /// WhatsApps whose number cannot be read until something is done.
-    private var unnamed: [Place] {
-        model.places.places.filter { place in
-            place.hasWhatsApp && place.account == nil && model.places.nextStep(for: place).isSetup
-        }
-    }
-
-    private func foundIn(_ account: AccountID) -> String {
-        let titles = model.sources.filter { $0.account == account }.map(\.title)
-        return Strings.Backup.foundIn(titles.joined(separator: ", "))
     }
 
     private func isAutomatic(_ account: AccountID) -> Binding<Bool> {

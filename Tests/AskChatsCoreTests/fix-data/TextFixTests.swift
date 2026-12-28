@@ -44,8 +44,11 @@ import Testing
     ]
 
     private func quick(_ what: String, _ work: () -> Void) {
-        let took = ContinuousClock().measure(work)
-        #expect(took < .seconds(1), "\(what) took \(took)")
+        // This thread's own time, so that a busy Mac does not make a quick pattern look slow.
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        work()
+        let took = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+        #expect(took < 1, "\(what) took \(took) s")
     }
 
     @Test(arguments: lines.map(\.0))

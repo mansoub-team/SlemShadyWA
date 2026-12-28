@@ -16,7 +16,7 @@ struct InsightOperations: Sendable {
         let account = try context.account(arguments, book)
         let asked = try Period.read(arguments, context)
         let today = try Period.span("today", context)
-        // With only an end date in the past, the period is that last day.
+        // With only an end date, the period is that last day.
         let lastDay = asked.to.map { context.calendar.startOfDay(for: $0.addingTimeInterval(-1)) }
         let from = asked.from ?? min(today.start, lastDay ?? today.start)
         let to = asked.to ?? today.end
@@ -37,7 +37,7 @@ struct InsightOperations: Sendable {
             "from": .string(context.stamp(from)), "to_before": .string(context.stamp(to)), "numbers": .array(rendered),
             "total": stats(total, waiting: 0), "data_as_of": fresh.data,
         ]
-        let summary = "\(total.messagesIn) received, \(total.messagesOut) sent, \(total.activeChats) active chat(s), "
+        let summary = "\(Period(from: from, to: to).sentence(context) ?? "") \(total.messagesIn) received, \(total.messagesOut) sent, \(total.activeChats) active chat(s), "
             + "\(total.newCustomers) new customer(s), \(total.waitingCount) waiting for an answer. \(fresh.sentence)"
         return Reply(data: data, summary: summary, lines: rendered.flatMap(Self.overviewLines))
     }
@@ -100,7 +100,9 @@ struct InsightOperations: Sendable {
         })
         data["data_as_of"] = fresh.data
         return Reply(
-            data: data, summary: "\(list.total) customer(s), most recent conversation first. \(fresh.sentence)",
+            data: data,
+            summary: "\(list.total) customer(s), most recent conversation first."
+                + "\(try Period.read(arguments, context).sentence(context).map { " First message: \($0)" } ?? "") \(fresh.sentence)",
             lines: slice.items.map { customer in
                 Terminal.join([
                     Terminal.time(customer, "last_message_at"), Terminal.field(customer, "untrusted_name"),
@@ -153,14 +155,23 @@ struct InsightOperations: Sendable {
         let coverage = report.coverage
         return .record([
             "pictures": .int(coverage.pictures), "saved": .int(coverage.saved), "read": .int(coverage.read),
-            "missing": .int(coverage.missing),
+            "not_read_yet": .int(coverage.saved - coverage.read), "missing": .int(coverage.missing),
+            "unclear": .int(report.unclear.count),
         ])
     }
 
     static func coverageSentence(_ report: PaymentReport) -> String {
         let coverage = report.coverage
-        return "Of \(coverage.pictures) picture(s), \(coverage.read) were read and \(coverage.missing) were never saved. \(report.note)"
+        let waiting = coverage.saved - coverage.read
+        var sentence = "Of \(coverage.pictures) picture(s), \(coverage.read) were read"
+            + (waiting > 0 ? ", \(waiting) are saved but not read yet" : "") + " and \(coverage.missing) were never saved."
+        if !report.unclear.isEmpty {
+            sentence += " \(report.unclear.count) look like a transfer whose amount could not be read, so they are in no total: look at them."
+        }
+        return "\(sentence) \(report.note)"
     }
+
+    private static let unclearShown = 30
 
     func payments(_ arguments: Arguments) throws -> Reply {
         let store = try context.openStore()
@@ -179,23 +190,39 @@ struct InsightOperations: Sendable {
                 "amount": .amount(total.amount), "count": .int(total.count),
             ])
         })
-        data["totals_count_only"] = .string("Finished-looking screenshots. Claims in words and unclear pictures are listed, not added.")
+        data["totals_count_only"] = .string(
+            "Finished-looking screenshots. Payments with counted_in_totals false and unclear_pictures are listed, not added.")
+        if !report.unclear.isEmpty {
+            data["unclear_pictures"] = .array(report.unclear.prefix(Self.unclearShown).map { unclear($0, book) })
+        }
+        data["period"] = .text(try Period.read(arguments, context).sentence(context))
         data["coverage"] = Self.coverage(report)
         data["note"] = .string(report.note)
         data["data_as_of"] = fresh.data
         let totals = report.totals.map { "\($0.direction.rawValue) \($0.amount) \($0.currency) in \($0.count)" }
         let summary = "\(report.payments.count) payment(s) found"
             + (totals.isEmpty ? ". " : ": \(totals.joined(separator: ", ")). ")
+            + (try Period.read(arguments, context).sentence(context).map { $0 + " " } ?? "")
             + "\(Self.coverageSentence(report)) \(fresh.sentence)"
+        let unclearLines = report.unclear.prefix(Self.unclearShown).map { "#\($0.id)  \($0.sentAt.map(context.stamp)?.prefix(10) ?? "")  amount not readable" }
         return Reply(data: data, summary: summary, lines: slice.items.map { payment in
             Terminal.join([
                 "#\(Terminal.field(payment, "id") ?? "")", Terminal.time(payment, "sent_at"),
                 Terminal.field(payment, "amount"), Terminal.field(payment, "currency"), Terminal.field(payment, "direction"),
                 Terminal.field(payment, "evidence"), Terminal.field(payment, "confidence"), Terminal.field(payment, "provider"),
+                payment["counted_in_totals"]?.flag == true ? nil : "not in totals",
                 Terminal.field(payment, "untrusted_contact_name") ?? Terminal.field(payment, "untrusted_chat_name"),
                 Terminal.field(payment, "phone"), Terminal.field(payment, "untrusted_reference").map { "ref \($0)" },
             ])
-        })
+        } + unclearLines)
+    }
+
+    private func unclear(_ receipt: UnclearReceipt, _ book: NumberBook) -> JSONValue {
+        .record([
+            "id": .int(receipt.id), "number": .string(receipt.account.rawValue), "label": .text(book.label(receipt.account)),
+            "chat_id": .string(receipt.chatID), "untrusted_chat_name": .untrusted(receipt.chatName, limit: 120),
+            "sent_at": receipt.sentAt.map { .string(context.stamp($0)) }, "direction": .string(receipt.direction.rawValue),
+        ])
     }
 
     private func render(_ record: PaymentRecord, _ book: NumberBook) -> JSONValue {
@@ -208,7 +235,7 @@ struct InsightOperations: Sendable {
             "currency": .string(payment.currency), "provider": .string(payment.provider.title),
             "untrusted_reference": .untrusted(payment.reference, limit: 80), "direction": .string(record.direction.rawValue),
             "evidence": .string(record.evidence.rawValue), "confidence": .string(payment.confidence.rawValue),
-            "counted_in_totals": .bool(record.countsInTotals),
+            "confidence_reasons": .array(payment.reasons.map { .string($0) }), "counted_in_totals": .bool(record.countsInTotals),
             "date_on_receipt": payment.paidAt.map { .string(context.stamp($0)) },
             "untrusted_from": .untrusted(payment.sender, limit: 120), "untrusted_to": .untrusted(payment.receiver, limit: 120),
             "times_seen": record.duplicates.isEmpty ? nil : .int(record.duplicates.count + 1),

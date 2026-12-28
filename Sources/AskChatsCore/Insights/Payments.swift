@@ -35,6 +35,8 @@ public struct PaymentRecord: Codable, Sendable, Hashable, Identifiable {
     /// The person on the other side; in a group, whoever sent the message.
     public var contactName: String?
     public var phone: String?
+    /// The other side's WhatsApp ID when known (the sender in a group, or the chat in a direct chat).
+    public var senderID: String? = nil
     /// When it was first sent.
     public var sentAt: Date?
     public var picturePath: String?
@@ -81,6 +83,18 @@ public struct PictureCoverage: Codable, Sendable, Hashable {
     public var missing: Int
 }
 
+/// A picture that tells of a transfer whose amount could not be read. Not in any total.
+public struct UnclearReceipt: Codable, Sendable, Hashable, Identifiable {
+    public var account: AccountID
+    public var chatID: String
+    public var chatName: String
+    public var sentAt: Date?
+    public var picturePath: String?
+    public var messageRowID: Int64
+    public var direction: PaymentDirection
+    public var id: Int64 { messageRowID }
+}
+
 public struct PaymentReport: Codable, Sendable, Hashable {
     public static let screenshotWarning =
         "A screenshot is evidence, not proof that money arrived. Check the InstaPay, wallet or bank account before relying on it."
@@ -88,6 +102,8 @@ public struct PaymentReport: Codable, Sendable, Hashable {
     /// Newest first.
     public var payments: [PaymentRecord]
     public var totals: [PaymentTotal]
+    /// Newest first.
+    public var unclear: [UnclearReceipt] = []
     public var coverage: PictureCoverage
     public var note: String
 }
@@ -102,13 +118,21 @@ public enum Payments {
     ) throws -> PaymentReport {
         try store.database.read { db in
             let people = try PeopleDirectory(db)
-            let records = try records(db, accounts: query.accounts, people: people, timeZone: timeZone)
-                .filter { record in
-                    (query.direction == nil || record.direction == query.direction)
-                        && isInside(record.sentAt, from: query.from, to: query.to)
+            func isWanted(_ direction: PaymentDirection, _ date: Date?) -> Bool {
+                (query.direction == nil || direction == query.direction) && isInside(date, from: query.from, to: query.to)
+            }
+            let found = try PaymentSightings.find(db, accounts: query.accounts, timeZone: timeZone)
+            let records = records(found.payments, people: people).filter { isWanted($0.direction, $0.sentAt) }
+            let unclear = found.unclear.filter { isWanted($0.direction, $0.sentAt) }.compactMap { sighting in
+                AccountID(rawValue: sighting.account).map {
+                    UnclearReceipt(
+                        account: $0, chatID: sighting.chatID,
+                        chatName: people.title(account: sighting.account, id: sighting.chatID), sentAt: sighting.sentAt,
+                        picturePath: sighting.picturePath, messageRowID: sighting.rowID, direction: sighting.direction)
                 }
+            }.sorted { ($0.sentAt ?? .distantPast, $0.messageRowID) > ($1.sentAt ?? .distantPast, $1.messageRowID) }
             return PaymentReport(
-                payments: records, totals: PaymentTotal.of(records), coverage: try coverage(db, query),
+                payments: records, totals: PaymentTotal.of(records), unclear: unclear, coverage: try coverage(db, query),
                 note: PaymentReport.screenshotWarning)
         }
     }
@@ -124,8 +148,11 @@ public enum Payments {
     static func records(
         _ db: Database, accounts: [AccountID]?, people: PeopleDirectory, timeZone: TimeZone
     ) throws -> [PaymentRecord] {
-        let sightings = try PaymentSightings.find(db, accounts: accounts, timeZone: timeZone)
-        return PaymentMerge.merge(sightings).compactMap { record(for: $0, people: people) }
+        records(try PaymentSightings.find(db, accounts: accounts, timeZone: timeZone).payments, people: people)
+    }
+
+    private static func records(_ sightings: [PaymentSighting], people: PeopleDirectory) -> [PaymentRecord] {
+        PaymentMerge.merge(sightings).compactMap { record(for: $0, people: people) }
             .sorted { ($0.sentAt ?? .distantPast, $0.messageRowID) > ($1.sentAt ?? .distantPast, $1.messageRowID) }
     }
 
@@ -144,6 +171,7 @@ public enum Payments {
             account: account, chatID: best.chatID, chatName: people.title(account: best.account, id: best.chatID),
             contactName: other.flatMap { people.name(account: best.account, id: $0) } ?? (isPerson ? nil : best.senderName),
             phone: other.flatMap { people.phone(account: best.account, id: $0) },
+            senderID: other,
             sentAt: group.compactMap(\.sentAt).min(), picturePath: best.picturePath, messageRowID: best.rowID,
             direction: best.direction, evidence: best.evidence, payment: best.payment, duplicates: duplicates)
     }

@@ -7,18 +7,31 @@ extension WhatsAppPage {
         let reply = try await call(.state)
         return SyncState(
             isConnected: reply.bool("connected"), isSyncing: reply.bool("syncing"),
-            newestMessageAt: reply.number("newest").map { Date(timeIntervalSince1970: $0) })
+            newestMessageAt: reply.number("newest").map { Date(timeIntervalSince1970: $0) },
+            isConfirmed: reply.bool("known"))
     }
 
-    func file(for request: MediaRequest) async throws -> MediaFile {
-        let id = "\(request.isFromMe)_\(request.key.chatID)_\(request.key.stanzaID)"
-        let reply = try await call(.file(messageID: id))
-        guard let text = reply.string("data") else { throw SourceError.fileUnavailable }
-        guard let data = Data(base64Encoded: text) else {
-            throw SourceError.unexpectedData("a file did not arrive whole")
+    /// One outcome for each request, in the same order.
+    func files(for requests: [MediaRequest]) async throws -> [FileOutcome] {
+        let ids = requests.map { "\($0.isFromMe)_\($0.key.chatID)_\($0.key.stanzaID)" }
+        let rows = try await call(.files(messageIDs: ids)).objects("rows")
+        guard rows.count == requests.count else { throw SourceError.unexpectedData("some files were not answered for") }
+        return zip(requests, rows).map(Self.outcome)
+    }
+
+    private static func outcome(_ request: MediaRequest, _ row: JSONObject) -> FileOutcome {
+        switch row.string("error") {
+        case nil: break
+        case "unavailable": return .unavailable
+        case "large": return .tooLarge
+        case "later": return .notTried
+        default: return .failed("the page reported \(Redaction.scrub(row.string("detail") ?? "unknown"))")
         }
-        return MediaFile(data: data, fileExtension: FileEnding.of(
-            name: request.media.fileName, mimeType: reply.string("mimetype") ?? request.media.mimeType))
+        guard let data = row.string("data").flatMap({ Data(base64Encoded: $0) }) else {
+            return .failed("a file did not arrive whole")
+        }
+        return .file(MediaFile(data: data, fileExtension: FileEnding.of(
+            name: request.media.fileName, mimeType: row.string("mimetype") ?? request.media.mimeType)))
     }
 }
 

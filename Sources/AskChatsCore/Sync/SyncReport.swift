@@ -1,13 +1,29 @@
 import Foundation
 
-/// What a sync is doing right now, in the order the steps happen.
+/// What a sync is doing right now, in the order the steps happen. Everything that needs WhatsApp comes first.
 public enum SyncStep: Codable, Hashable, Sendable {
     case openingWhatsApp
     case waitingForWhatsApp
     case receivingMessages
+    /// Connected, and nothing is arriving; it has to stay that way for a few seconds.
+    case checkingForMore
     case readingMessages(done: Int, total: Int)
     case savingFiles(done: Int, total: Int)
-    case readingPictures(done: Int)
+    /// On this Mac only: WhatsApp may be closed by now.
+    case readingPictures(done: Int, total: Int)
+
+    /// Whether WhatsApp has to stay open.
+    public var needsWhatsApp: Bool {
+        if case .readingPictures = self { false } else { true }
+    }
+
+    /// Whether the messages are stored, so that the chats can be read while the sync goes on.
+    public var hasMessages: Bool {
+        switch self {
+        case .savingFiles, .readingPictures: true
+        default: false
+        }
+    }
 }
 
 /// What one sync brought in.
@@ -24,7 +40,10 @@ public struct SyncReport: Codable, Hashable, Sendable {
     /// `false` when the source cannot tell whether WhatsApp was connected, such as a quiet Mac app.
     public var isConfirmed = true
     public var filesSaved = 0
+    /// Asked for, and WhatsApp did not have them or they were too large.
     public var filesMissing = 0
+    /// Not asked for yet. Later syncs fetch them, some each time.
+    public var filesWaiting = 0
     public var picturesRead = 0
     /// Things that went wrong after the messages were safely stored.
     public var notes: [String] = []

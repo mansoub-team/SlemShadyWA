@@ -11,13 +11,69 @@ struct AgentModeChange: Identifiable, Equatable {
 
 /// What can be done with one number.
 extension AppModel {
-    /// Numbers in an order that does not jump when one of them is synced: the named ones first.
+    /// The numbers the owner has added, which are the ones with a row in the archive. In an order that does not
+    /// jump when one of them is synced: the named ones first.
     var numbers: [AccountID] {
-        knownAccounts.sorted { first, second in
+        accounts.map(\.id).sorted { first, second in
             let isNamed = (summary(first)?.label != nil, summary(second)?.label != nil)
             if isNamed.0 != isNamed.1 { return isNamed.0 }
             return name(first).localizedStandardCompare(name(second)) == .orderedAscending
         }
+    }
+
+    // MARK: Adding
+
+    /// Numbers found on this Mac that are not added yet. Nothing shows them until the owner adds one.
+    var numbersToAdd: [AccountID] {
+        AddNumberModel.candidates(added: Set(accounts.map(\.id)), sources: sources)
+    }
+
+    /// Opens the Add Number sheet, at the setup step of a place when there is one. `account` is a number that is
+    /// added already: once the step is done its first sync is confirmed.
+    func openAddNumber(setUp place: Place? = nil, then account: AccountID? = nil) {
+        addNumber = AddNumberModel(settingUp: place?.id, continuing: account)
+    }
+
+    func closeAddNumber() { addNumber = nil }
+
+    /// The place whose setup step the sheet shows, until the step is done.
+    var stepPlace: Place? {
+        guard let id = addNumber?.settingUp, let place = places.place(id), places.nextStep(for: place).isSetup
+        else { return nil }
+        return place
+    }
+
+    /// Called when the step on show is done or gone: back to the list, or on to the number's first sync.
+    func stepFinished() async {
+        guard let sheet = addNumber else { return }
+        sheet.backToList()
+        if let account = sheet.continuing {
+            addNumber = nil
+            await askToBackUp(account)
+        }
+    }
+
+    /// Adds the number, selects it and asks for the yes its first sync needs. Adding reads nothing by itself.
+    func add(_ account: AccountID) async {
+        guard !isAdding else { return }
+        isAdding = true
+        defer { isAdding = false }
+        do {
+            try await client.setMode(.ask, for: account)
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        await reload()
+        await select(.account(account))
+        await rescan()
+        guard let source = preferredSource(for: account) else {
+            addNumber = nil
+            errorMessage = Strings.Failure.notOnThisMac(PhoneFormat.isolated(account))
+            return
+        }
+        if source.canSync { addNumber = nil }
+        ask(source)
     }
 
     func name(_ account: AccountID) -> String {
@@ -49,7 +105,7 @@ extension AppModel {
         await reload()
         if mode(account) != .never, let place = placeNeedingSetup(account) {
             backup.close()
-            await select(.place(place.id))
+            openAddNumber(setUp: place, then: account)
             return
         }
         switch mode(account) {
@@ -186,11 +242,12 @@ extension AppModel {
         return accounts.allSatisfy { $0.messageCount == 0 && $0.lastBackupAt == nil }
     }
 
-    /// Turns the chosen numbers automatic and starts their first sync. The others stay on "ask".
+    /// Adds the chosen numbers as automatic and starts their first sync. The others stay unadded: the window
+    /// offers Add Number for them.
     func finishFirstRun(automatic: Set<AccountID>) async {
         environment.preferences.setFlag(.firstRunDone)
         firstRunDone = true
-        let chosen = numbers.filter(automatic.contains)
+        let chosen = numbersToAdd.filter(automatic.contains)
         for account in chosen { await setMode(.automatic, for: account) }
         if let first = numbers.first, currentAccount == nil { await select(.account(first)) }
         if !chosen.isEmpty { await sync.sync(chosen, trigger: .user) }

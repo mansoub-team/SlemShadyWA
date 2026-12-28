@@ -5,13 +5,24 @@ struct ConversationView: View {
     let model: ConversationModel
     @State private var isAtBottom = true
     @State private var scrollRequest = 0
+    /// One per open chat: leaving the chat ends the view, which stops the sound.
+    @State private var voice: VoicePlayer
+
+    /// `media` is where the files of messages are kept; without it, voice messages show but make no sound.
+    init(model: ConversationModel, media: MediaFolder? = nil) {
+        self.model = model
+        _voice = State(initialValue: VoicePlayer(media: media))
+    }
 
     var body: some View {
         GeometryReader { proxy in
             ConversationTable(
-                model: model, width: proxy.size.width, highlight: model.focus.rowID,
+                model: model, voicePlayer: voice, width: proxy.size.width, highlight: model.focus.rowID,
                 scrollToBottomRequest: scrollRequest, isAtBottom: $isAtBottom)
         }
+        .onAppear { voice.nextClip = { [model] id in VoiceQueue.next(after: id, in: model.rows) } }
+        .onDisappear { voice.stop() }
+        .background(WindowCloseObserver { voice.stop() })
         .overlay(alignment: .top) { status }
         .overlay(alignment: .bottomTrailing) { latestButton }
         .safeAreaInset(edge: .top, spacing: 0) { header }

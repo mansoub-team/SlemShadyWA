@@ -20,6 +20,20 @@ public enum PaymentParser {
         }
     }
 
+    /// Whether a picture tells of a finished transfer, but its amount cannot be made out, as after a poor photo.
+    /// Somebody has to look at it: leaving it out without a word would make the totals look complete.
+    static func isUnclear(_ text: String) -> Bool {
+        let prepared = PaymentText(text), words = prepared.folded
+        let isDone = PaymentWording.done.matches(words), moves = PaymentWording.transfer.matches(words)
+        let hasProvider = PaymentWording.provider(words) != .other
+        // "Workout completed" is no receipt, and neither is a price list that names InstaPay.
+        let isReceipt = isDone
+            ? hasProvider || moves || PaymentWording.money.matches(words)
+            : hasProvider && moves && !PaymentWording.offer.matches(words)
+        return isReceipt && !PaymentWording.notAPayment.matches(words)
+            && !PaymentAmounts.find(prepared.lines.map(\.folded)).contains { $0.score > 0 }
+    }
+
     private static func receipt(_ text: PaymentText, timeZone: TimeZone) -> ParsedPayment? {
         let provider = PaymentWording.provider(text.folded)
         let isDone = PaymentWording.done.matches(text.folded)
@@ -27,9 +41,9 @@ public enum PaymentParser {
         let candidates = PaymentAmounts.find(text.lines.map(\.folded)).filter { $0.score > 0 }
         guard let best = candidates.max(by: { ($0.score, -$0.line) < ($1.score, -$1.line) }) else { return nil }
         let reference = PaymentDetails.reference(text.lines)
-        if !isDone, reference == nil {
+        if !isDone {
             let prices = Set(candidates.filter { $0.currency != nil }.map(\.value))
-            if PaymentWording.offer.matches(text.folded) || prices.count > 1 { return nil }
+            if PaymentWording.offer.matches(text.folded) || (reference == nil && prices.count > 1) { return nil }
         }
         var payment = ParsedPayment(
             amount: best.value, currency: best.currency ?? "EGP", provider: provider, reference: reference,

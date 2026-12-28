@@ -3,9 +3,9 @@ import Foundation
 /// Launch arguments. Screen and chat selection apply to demo mode only.
 struct LaunchOptions: Equatable, Sendable {
     enum Screen: String, CaseIterable, Sendable {
-        case main, confirm, progress, result, failure, search, noresults, settings, source
+        case main, confirm, progress, result, failure, search, noresults, settings
         case empty, nowhatsapp, hit
-        case firstrun, browsers, chromesetup, firefoxsetup, syncing, agents, deletions
+        case firstrun, addnumber, chromesetup, firefoxsetup, syncing, agents, deletions
         case `import`
         case keepautomatic, filesettings, browsersettings, deletechats
         case questionRemove = "question-remove"

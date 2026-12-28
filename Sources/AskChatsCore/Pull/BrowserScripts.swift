@@ -4,11 +4,15 @@ enum BrowserScripts {
     static let tabAddressPrefix = "https://web.whatsapp.com/"
     static let notRunning = "ASKC_NOT_RUNNING"
     static let noTab = "ASKC_NO_TAB"
+    /// The page has not answered yet.
+    static let noAnswer = "ASKC_NO_ANSWER"
 
     /// `listTabs` returns one tab ID per line.
     static let listHandler = "askclisttabs"
     static let evaluateHandler = "askcevaluate"
-    static let navigateHandler = "askcnavigate"
+    static let askHandler = "askcask"
+    /// How long one script waits for an answer before AskChats looks whether it should still wait.
+    static let secondsPerWait = 12
 
     static func listTabs(_ browser: BrowserApp) -> String {
         switch browser.engine {
@@ -27,12 +31,42 @@ enum BrowserScripts {
         }
     }
 
-    /// Chromium only: a `javascript:` address is what runs in the page's own world.
-    static func navigate(_ browser: BrowserApp) -> String {
-        chromiumOnTab("\(navigateHandler)(askcTabID, askcAddress)", browser, """
-            set URL of askcTab to askcAddress
-            return "sent"
-            """)
+    /// Starts `askcStart` in the page, unless it is empty, then runs `askcRead` until it returns something.
+    /// All in one script, because starting a script takes longer than what it does.
+    static func ask(_ browser: BrowserApp) -> String {
+        let signature = "\(askHandler)(askcTabID, askcStart, askcRead)"
+        return switch browser.engine {
+        // Only a `javascript:` address runs in the page's own world. The tab is then named by its ID: the
+        // others may be moved or closed during the wait.
+        case .chromium:
+            chromiumOnTab(signature, browser, """
+                if askcStart is not "" then set URL of askcTab to askcStart
+                set askcWindowKey to id of askcWindow
+                set askcTabKey to id of askcTab
+                \(waiting("execute (tab id askcTabKey of window id askcWindowKey) javascript askcRead"))
+                """)
+        case .safari:
+            safariOnTab(signature, browser, """
+                if askcStart is not "" then do JavaScript askcStart in askcTab
+                \(waiting("do JavaScript askcRead in askcTab"))
+                """)
+        }
+    }
+
+    /// Looks often at first: most answers are there within a tenth of a second.
+    private static func waiting(_ question: String) -> String {
+        """
+        set askcWaited to 0
+        set askcPause to 0.03
+        repeat while askcWaited < \(secondsPerWait)
+          delay askcPause
+          set askcWaited to askcWaited + askcPause
+          if askcPause < 0.25 then set askcPause to askcPause * 1.5
+          set askcReply to \(question)
+          if class of askcReply is text and askcReply is not "" then return askcReply
+        end repeat
+        return "\(noAnswer)"
+        """
     }
 
     static func literal(_ text: String) -> String {
