@@ -64,6 +64,8 @@ Nobody can promise that it will not. WhatsApp [bans numbers linked to unofficial
 3. Turn on the numbers to keep up to date, and press **Start**.
 4. In **Settings > Agents**, connect your agent: Claude Code, Codex, Cursor or Claude Desktop.
 
+Copy the [AskChats agent prompt](docs/install/Agent%20prompt%20-%20AskChats.txt) into the connected agent so it knows Shady's sales workflow, the available tools, and which actions need your click.
+
 **Set Up Chrome** closes and reopens Chrome to turn on its "Allow JavaScript from Apple Events" setting. Other apps that you allow to control Chrome could use that setting too. You can undo it in **Settings > Browsers**.
 
 ## Your data

@@ -66,6 +66,8 @@
 3. شغّل الأرقام اللي عايزها تتحدّث لوحدها، ودوس **Start**.
 4. من **Settings > Agents** وصّل الـ agent بتاعك: Claude Code أو Codex أو Cursor أو Claude Desktop.
 
+بعد التوصيل، انسخ [Prompt الـ agent الجاهز](docs/install/Agent%20prompt%20-%20AskChats.txt) وحطه في إعدادات الـ agent. فيه طريقة شغل شادي في المبيعات، والأدوات المتاحة، والحاجات اللي محتاجة ضغطة منك.
+
 ‏**Set Up Chrome** بيقفل Chrome ويفتحه تاني عشان يشغّل إعداد "Allow JavaScript from Apple Events". أي برنامج تاني تسمحله يتحكم في Chrome يقدر يستخدم الإعداد ده برضه. وتقدر تقفله من **Settings > Browsers**.
 
 ## بياناتك
